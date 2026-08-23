@@ -34,6 +34,7 @@ const review: ReviewResult = {
   limitations: [],
   reviewDigest: "d"
 };
+
 describe("publisher safety", () => {
   it("posts once and adopts the authenticated marker on recovery", async () => {
     const intent = prepareIntent(
@@ -50,7 +51,9 @@ describe("publisher safety", () => {
       listAllComments: async () => comments,
       create: async (body: string) => {
         const comment = { id: String(comments.length + 1), actorUuid: "actor", body };
+
         comments.push(comment);
+
         return comment;
       }
     };
@@ -59,6 +62,7 @@ describe("publisher safety", () => {
       new InMemoryTestLeaseProvider(),
       Buffer.from("01234567890123456789012345678901")
     );
+
     expect((await publisher.publish(authorized, intent, identity)).state).toBe("completed");
     expect((await publisher.publish(authorized, intent, identity)).actions[0]?.state).toBe(
       "adopted"
@@ -83,6 +87,7 @@ describe("publisher safety", () => {
       listAllComments: async () => [],
       create: async () => {
         writes += 1;
+
         return { id: "1", actorUuid: "actor", body: "" };
       }
     };
@@ -91,6 +96,7 @@ describe("publisher safety", () => {
       new InMemoryTestLeaseProvider(),
       Buffer.from("01234567890123456789012345678901")
     ).publish(authorized, intent, identity);
+
     expect(result.state).toBe("failed");
     expect(writes).toBe(0);
   });

@@ -18,13 +18,16 @@ export const verifyCandidates = (
   evidence: Evidence[]
 ): VerificationDisposition[] => {
   const ids = new Set(evidence.map((item) => item.id));
+
   return candidates.map((candidate) => {
-    if (!candidate.evidenceIds.every((id) => ids.has(id)) || candidate.evidenceIds.length < 2)
+    if (!candidate.evidenceIds.every((id) => ids.has(id)) || candidate.evidenceIds.length < 2) {
       return {
         findingId: candidate.id,
         state: "dismissed",
         reason: "Evidence references are incomplete."
       };
+    }
+
     const finding = verifiedFindingSchema.parse({
       ...candidate,
       status: "verified",
@@ -35,6 +38,7 @@ export const verifyCandidates = (
       remediationDirection: remediationFor(candidate.title),
       blocking: false
     });
+
     return {
       findingId: candidate.id,
       state: "verified",

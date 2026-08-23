@@ -18,7 +18,9 @@ export const METRIC_IDS = [
   "ev_review_publication_action_total",
   "ev_review_model_usage_total"
 ] as const;
+
 export type MetricId = (typeof METRIC_IDS)[number];
+
 const dimensionAllowlist = new Set([
   "stage",
   "outcome",
@@ -31,6 +33,7 @@ const dimensionAllowlist = new Set([
   "marker",
   "leaseLoss"
 ]);
+
 export interface MetricEvent {
   schemaVersion: 1;
   metricId: MetricId;
@@ -43,6 +46,7 @@ export interface MetricEvent {
   value: number;
   artifactDigest: string;
 }
+
 export class OperationalLogger {
   constructor(private readonly runDirectory: string) {}
 
@@ -53,6 +57,7 @@ export class OperationalLogger {
     sequence?: number;
   }): Promise<void> {
     const cleaned = redact(value.message);
+
     await mkdir(this.runDirectory, { recursive: true, mode: 0o700 });
     await appendFile(
       path.join(this.runDirectory, "logs.jsonl"),
@@ -68,12 +73,20 @@ export const metric = (
   dimensions: Record<string, string>,
   value = 1
 ): MetricEvent => {
-  if (!METRIC_IDS.includes(metricId)) throw new Error("Unknown metric ID");
-  for (const [key, item] of Object.entries(dimensions)) {
-    if (!dimensionAllowlist.has(key))
-      throw new Error(`High-cardinality or unknown metric dimension: ${key}`);
-    if (item.length > 64) throw new Error(`Metric dimension is too large: ${key}`);
+  if (!METRIC_IDS.includes(metricId)) {
+    throw new Error("Unknown metric ID");
   }
+
+  for (const [key, item] of Object.entries(dimensions)) {
+    if (!dimensionAllowlist.has(key)) {
+      throw new Error(`High-cardinality or unknown metric dimension: ${key}`);
+    }
+
+    if (item.length > 64) {
+      throw new Error(`Metric dimension is too large: ${key}`);
+    }
+  }
+
   return {
     schemaVersion: 1,
     metricId,
@@ -90,22 +103,29 @@ export const metric = (
 
 export const authoritativeMetrics = (events: RunEvent[]): MetricEvent[] => {
   const metrics: MetricEvent[] = [];
+
   for (const event of events) {
     if (
       event.type === "step_succeeded" ||
       event.type === "step_failed" ||
       event.type === "step_blocked"
-    )
+    ) {
       metrics.push(
         metric("ev_review_stage_outcome_total", event, {
           stage: event.stepId,
           outcome: event.type.slice(5)
         })
       );
-    if (event.type === "feedback_issued")
+    }
+
+    if (event.type === "feedback_issued") {
       metrics.push(metric("ev_review_retry_total", event, { reason: "correction" }));
-    if (event.type === "run_stale")
+    }
+
+    if (event.type === "run_stale") {
       metrics.push(metric("ev_review_stale_total", event, { reason: "scope_or_remote_drift" }));
+    }
+
     if (
       [
         "publication_comment_completed",
@@ -113,12 +133,14 @@ export const authoritativeMetrics = (events: RunEvent[]): MetricEvent[] => {
         "publication_action_unknown",
         "publication_comment_blocked"
       ].includes(event.type)
-    )
+    ) {
       metrics.push(
         metric("ev_review_publication_action_total", event, {
           status: event.type.replace("publication_", "")
         })
       );
+    }
   }
+
   return metrics;
 };

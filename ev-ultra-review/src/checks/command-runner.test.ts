@@ -28,6 +28,7 @@ describe("CommandRunner", () => {
         qualifiedSandbox: false
       }
     );
+
     expect(result.status).toBe("blocked");
   });
 });

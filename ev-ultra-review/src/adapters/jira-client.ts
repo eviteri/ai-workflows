@@ -1,5 +1,6 @@
 import { ScopedHttpTransport, type AdapterError } from "./http.js";
 import type { AdfNode } from "./jira.js";
+
 export class JiraAdapter {
   private readonly transport: ScopedHttpTransport;
 
@@ -19,18 +20,25 @@ export class JiraAdapter {
       { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) },
       this.credential
     );
-    if (!(response instanceof Response)) return response;
+
+    if (!(response instanceof Response)) {
+      return response;
+    }
+
     const value = (await response.json()) as {
       id?: string;
       key?: string;
       fields?: Record<string, AdfNode>;
     };
-    if (!value.id || !value.key || !value.fields)
+
+    if (!value.id || !value.key || !value.fields) {
       return {
         kind: "contract_violation",
         retryable: false,
         message: "Jira issue response omitted required fields"
       };
+    }
+
     return { id: value.id, key: value.key, fields: value.fields };
   }
 }

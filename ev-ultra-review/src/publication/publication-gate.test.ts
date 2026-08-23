@@ -32,6 +32,7 @@ const result: ReviewResult = {
   limitations: [],
   reviewDigest: "d"
 };
+
 describe("publication authority", () => {
   it("permits a clean comment only with matching one-time approval", () => {
     const intent = prepareIntent(
@@ -40,10 +41,12 @@ describe("publication authority", () => {
       "t",
       identity
     );
+
     expect(intent.actions).toHaveLength(1);
     expect(intent.actions[0]?.body).toBe("Looks good to me — no problems found.");
     const gate = new PublicationGate();
     const approval = createInteractiveApproval(intent, identity);
+
     expect(gate.approve(intent, identity, approval).intentDigest).toBe(intent.intentDigest);
     expect(() => gate.approve(intent, identity, approval)).toThrow(/replay/);
   });

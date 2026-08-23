@@ -6,6 +6,7 @@ import type {
   ModelPreflight,
   ModelRole
 } from "../../../src/domain/harness.js";
+
 export interface CopilotHostBridge {
   preflight(binding: ModelBinding): Promise<{
     available: boolean;
@@ -23,6 +24,7 @@ export interface CopilotHostBridge {
     jsonSchema: object;
   }): Promise<{ output: T; modelId: string; sessionId: string; messageId: string }>;
 }
+
 export class CopilotHarness implements HarnessModelRunner {
   constructor(private readonly bridge: CopilotHostBridge) {}
 
@@ -32,15 +34,21 @@ export class CopilotHarness implements HarnessModelRunner {
   }): Promise<ModelPreflight> {
     const errors: string[] = [];
     const attestations = [];
+
     for (const role of plan.requiredRoles) {
       const binding = plan.bindings[role];
+
       if (!binding) {
         errors.push(`Missing binding for ${role}`);
         continue;
       }
+
       const observed = await this.bridge.preflight(binding);
-      if (!observed.available || observed.actualModelId !== binding.modelId)
+
+      if (!observed.available || observed.actualModelId !== binding.modelId) {
         errors.push(`Strict model mismatch for ${role}`);
+      }
+
       attestations.push({
         source: "host_runtime" as const,
         agentId: binding.agentId,
@@ -56,6 +64,7 @@ export class CopilotHarness implements HarnessModelRunner {
         digest: canonicalDigest.json("ev.binding-attestation.v1", observed)
       });
     }
+
     return {
       status: errors.length ? "blocked" : "passed",
       bindingAttestations: attestations,
@@ -77,14 +86,23 @@ export class CopilotHarness implements HarnessModelRunner {
     jsonSchema: object;
   }): Promise<ModelAttempt<T>> {
     const beforeRaw = await this.bridge.preflight(request.binding);
-    if (!beforeRaw.available || beforeRaw.actualModelId !== request.binding.modelId)
+
+    if (!beforeRaw.available || beforeRaw.actualModelId !== request.binding.modelId) {
       throw new Error("Copilot binding drift before invocation");
+    }
+
     const response = await this.bridge.invoke<T>(request);
-    if (response.modelId !== request.binding.modelId)
+
+    if (response.modelId !== request.binding.modelId) {
       throw new Error("Copilot response model mismatch");
+    }
+
     const afterRaw = await this.bridge.preflight(request.binding);
-    if (afterRaw.actualModelId !== request.binding.modelId)
+
+    if (afterRaw.actualModelId !== request.binding.modelId) {
       throw new Error("Copilot binding drift after invocation");
+    }
+
     const attest = (raw: typeof beforeRaw) => ({
       source: "session_configuration" as const,
       agentId: request.binding.agentId,
@@ -99,6 +117,7 @@ export class CopilotHarness implements HarnessModelRunner {
       unobservableFields: ["response.reasoningEffort"],
       digest: canonicalDigest.json("ev.binding-attestation.v1", raw)
     });
+
     return {
       id: response.messageId,
       output: response.output,

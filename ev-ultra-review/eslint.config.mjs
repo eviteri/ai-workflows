@@ -4,9 +4,18 @@ import preferArrowFunctions from "eslint-plugin-prefer-arrow-functions";
 import tseslint from "typescript-eslint";
 import { blankLinesBetweenFunctions } from "./eslint-rules/blank-lines-between-functions.mjs";
 
+const paddingLineBetweenStatements = [
+  "error",
+  { blankLine: "always", prev: "*", next: "return" },
+  { blankLine: "always", prev: ["const", "let"], next: "*" },
+  { blankLine: "any", prev: ["const", "let"], next: ["const", "let"] },
+  { blankLine: "always", prev: "*", next: "block-like" },
+  { blankLine: "always", prev: "block-like", next: "*" }
+];
+
 export default tseslint.config(
   {
-    ignores: ["dist/**", "node_modules/**", ".ev-ultra-review/**", "harnesses/opencode/template/**"]
+    ignores: ["dist/**", "node_modules/**", ".ev-ultra-review/**", "harnesses/opencode/package/**"]
   },
   eslint.configs.recommended,
   {
@@ -39,7 +48,9 @@ export default tseslint.config(
       "prefer-arrow-functions/prefer-arrow-functions": "error",
       "ev-style/blank-lines-between-functions": "error",
       "prefer-const": "off",
-      "no-control-regex": "off"
+      "no-control-regex": "off",
+      curly: ["error", "all"],
+      "padding-line-between-statements": paddingLineBetweenStatements
     }
   },
   {
@@ -49,8 +60,14 @@ export default tseslint.config(
       "func-style": ["error", "expression", { allowArrowFunctions: true }],
       "prefer-arrow-callback": ["error", { allowNamedFunctions: false }],
       "prefer-arrow-functions/prefer-arrow-functions": "error",
-      "ev-style/blank-lines-between-functions": "error"
+      "ev-style/blank-lines-between-functions": "error",
+      curly: ["error", "all"],
+      "padding-line-between-statements": paddingLineBetweenStatements
     }
   },
-  eslintConfigPrettier
+  eslintConfigPrettier,
+  {
+    files: ["**/*.ts", "**/*.mjs"],
+    rules: { curly: ["error", "all"] }
+  }
 );

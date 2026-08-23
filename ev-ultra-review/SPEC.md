@@ -260,34 +260,38 @@ ev-ultra-review/
 │   └── security/
 │       ├── redaction.ts
 │       └── untrusted-content.ts
-├── skills/
-│   ├── ev-codebase-context/SKILL.md
-│   └── ev-finding-verification/SKILL.md
+├── shared/
+│   └── skills/
+│       ├── ev-codebase-context/SKILL.md
+│       └── ev-finding-verification/SKILL.md
+├── build/
+│   ├── harness-packager.mjs
+│   └── harness-packager.test.mjs
 ├── harnesses/
 │   ├── README.md
 │   ├── copilot/
-│   │   ├── plugin.json
-│   │   ├── hooks.json
-│   │   ├── model-policy.json
-│   │   ├── agents/*.agent.md
-│   │   ├── skills/                 # packaged canonical EV skills
 │   │   ├── src/*.ts
-│   │   ├── bin/hook.mjs
-│   │   └── install.mjs
+│   │   ├── install.mjs
+│   │   └── package/
+│   │       ├── plugin.json
+│   │       ├── hooks.json
+│   │       ├── model-policy.json
+│   │       ├── agents/*.agent.md
+│   │       └── bin/hook.mjs
 │   └── opencode/
-│       ├── model-policy.json
 │       ├── src/*.ts
 │       ├── install.mjs
-│       └── template/.opencode/
+│       └── package/.opencode/
 │           ├── agents/*.md
 │           ├── commands/ev-review.md
-│           └── plugins/ev-review.ts
+│           ├── plugins/ev-review.ts
+│           └── ev-ultra-review/model-policy.json
 └── README.md
 ```
 
 All executable business logic and tests must be TypeScript. Tests are colocated beside the source modules they validate and use matching `.test.ts` filenames. `.mjs` files are thin launch/install/hook shims that load compiled TypeScript and contain no review decisions. Generated JavaScript under `dist/` is build output and must not be hand-maintained.
 
-The root `skills/` directory is canonical. Harness installers may package these EV skills for human discovery, but model workers receive a digest-checked bounded instruction artifact from `SkillBundleResolver` and keep direct skill tools denied. Existing Jira/Bitbucket skills are not copied wholesale. A drift test covers canonical EV skills and referenced external skill sources. Do not use symlinks because the package is intended to work across engineer machines and operating systems.
+The `shared/skills/` directory is the only committed canonical skill source. The tested build packager copies these EV skills into both generated native host packages under `dist/harnesses/`; source harness packages do not contain duplicate skills. Model workers receive a digest-checked bounded instruction artifact from `SkillBundleResolver` and keep direct skill tools denied. Existing Jira/Bitbucket skills are not copied wholesale. Packaging tests verify that both generated copies match the canonical bytes. Do not use symlinks because the package is intended to work across engineer machines and operating systems.
 
 Copilot targets the local Copilot CLI through its TypeScript SDK/plugin surface. The SDK is Public Preview, so the package pins an exact SDK/CLI pair, runs a compatibility smoke test before review execution, and blocks unsupported pairs. OpenCode uses a small local TypeScript plugin and SDK sessions. Cloud-only durable execution is out of scope because local run files must survive the harness session.
 
@@ -1762,7 +1766,7 @@ The initial Copilot CLI qualification profile is:
 | `risk_analyzer`    | `gpt-5.3-codex`    |           `high` | No silent fallback; evaluated code-reasoning model only |
 | `finding_verifier` | `gpt-5.4`          |           `high` | No fallback for blocker decisions                       |
 
-These are runtime IDs currently documented by the Copilot CLI, not broader product display names. This is a versioned starting profile, not an eternal model claim. `harnesses/copilot/model-policy.json` records preferred/allowed runtime IDs, requested effort, strictness, qualification date/expiry, known retirement date, SDK/CLI versions, prompt/policy digests, and live eval-baseline digest. Preflight rejects a model whose retirement falls inside the configured qualification horizon. Newer candidates such as GPT-5.6 variants are not defaults until the CLI exposes their exact runtime IDs to the authenticated account and the project live qualification suite passes them.
+These are runtime IDs currently documented by the Copilot CLI, not broader product display names. This is a versioned starting profile, not an eternal model claim. `harnesses/copilot/package/model-policy.json` records preferred/allowed runtime IDs, requested effort, strictness, qualification date/expiry, known retirement date, SDK/CLI versions, prompt/policy digests, and live eval-baseline digest. Preflight rejects a model whose retirement falls inside the configured qualification horizon. Newer candidates such as GPT-5.6 variants are not defaults until the CLI exposes their exact runtime IDs to the authenticated account and the project live qualification suite passes them.
 
 Strict runs must not use Copilot `Auto`. Each strict analyzer/verifier invocation runs in a separately created SDK session whose role model and effort are set at session creation; the adapter checks the active session model before prompting. It does not rely on auto-delegation or agent-frontmatter overrides, because Copilot may inherit/fall back instead of failing. Preflight also verifies that the selected model advertises the requested reasoning-effort capability. A model or effort mismatch blocks the role.
 
@@ -1782,7 +1786,7 @@ The configured SDK `preToolUse` handler explicitly denies every tool not in the 
 
 ### 17.3 OpenCode model policy
 
-OpenCode model IDs use `provider/model-id`, and subagents otherwise inherit the primary model. Therefore every role has an explicit `providerId`, `modelId`, and validated provider-specific variant/options digest in `harnesses/opencode/model-policy.json`. Interactive installation may help select a checked, eval-qualified profile after inspecting configured providers; automated mode requires `--model-profile <name-or-digest>` or a preinstalled pinned default and never heuristically selects among available providers/models.
+OpenCode model IDs use `provider/model-id`, and subagents otherwise inherit the primary model. Therefore every role has an explicit `providerId`, `modelId`, and validated provider-specific variant/options digest in `harnesses/opencode/package/.opencode/ev-ultra-review/model-policy.json`. Interactive installation may help select a checked, eval-qualified profile after inspecting configured providers; automated mode requires `--model-profile <name-or-digest>` or a preinstalled pinned default and never heuristically selects among available providers/models.
 
 The preferred capability mapping mirrors Copilot: a balanced tool-calling coordinator, a fast intent reader, the strongest available code-reasoning model for analysis, and an isolated strongest reasoning model for verification. Provider-specific checked profiles contain concrete IDs and variants; the shared spec does not pretend one OpenCode model ID is portable across providers.
 
@@ -1794,7 +1798,7 @@ Generated agent frontmatter includes `description`, `mode`, explicit model, vali
 
 ## 18. New EV skills
 
-Create only skills that contain reusable, non-obvious runtime review guidance. Each name is lowercase, EV-prefixed, narrowly discoverable, and canonical under `ev-ultra-review/skills/`.
+Create only skills that contain reusable, non-obvious runtime review guidance. Each name is lowercase, EV-prefixed, narrowly discoverable, and canonical under `ev-ultra-review/shared/skills/`.
 
 ### 18.1 `ev-codebase-context`
 

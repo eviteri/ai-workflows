@@ -2,8 +2,10 @@ import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { stageHarnessPackages } from "./build/harness-packager.mjs";
 
 const outdir = "dist";
+
 await mkdir(outdir, { recursive: true });
 const entryPoints = {
   cli: "src/cli.ts",
@@ -14,6 +16,7 @@ const entryPoints = {
   opencodeHarness: "harnesses/opencode/src/opencode-harness.ts",
   opencodeInstaller: "src/installers/opencode-installer.ts"
 };
+
 await build({
   entryPoints,
   outdir,
@@ -25,15 +28,44 @@ await build({
   external: ["@github/copilot-sdk", "@opencode-ai/sdk"],
   logLevel: "info"
 });
-const files = (await readdir(outdir)).filter((name) => name.endsWith(".js")).sort();
+
+await stageHarnessPackages({ workspaceRoot: process.cwd(), outputRoot: outdir });
+
+const collectFiles = async (root) => {
+  const files = [];
+
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    const absolute = path.join(root, entry.name);
+
+    if (entry.isDirectory()) {
+      files.push(...(await collectFiles(absolute)));
+    } else {
+      files.push(absolute);
+    }
+  }
+
+  return files;
+};
+
+const files = [
+  ...(await readdir(outdir))
+    .filter((name) => name.endsWith(".js"))
+    .map((name) => path.join(outdir, name)),
+  ...(await collectFiles(path.join(outdir, "harnesses")))
+].sort();
 const payloadOutputDigests = {};
-for (const file of files)
-  payloadOutputDigests[`dist/${file}`] = createHash("sha256")
-    .update(await readFile(path.join(outdir, file)))
-    .digest("hex");
+
+for (const file of files) {
+  payloadOutputDigests[`dist/${path.relative(outdir, file).split(path.sep).join("/")}`] =
+    createHash("sha256")
+      .update(await readFile(file))
+      .digest("hex");
+}
+
 const semanticEntries = Object.fromEntries(
   Object.keys(entryPoints).map((key) => {
     const output = `dist/${key}.js`;
+
     return [
       key,
       {
@@ -49,12 +81,28 @@ const semanticEntries = Object.fromEntries(
   })
 );
 const sourceFiles = [];
-for (const root of ["src", "harnesses/copilot/src", "harnesses/opencode/src"])
-  for (const entry of await readdir(root, { recursive: true }))
-    if (entry.endsWith(".ts")) sourceFiles.push(path.join(root, entry));
+
+for (const root of [
+  "src",
+  "harnesses/copilot/src",
+  "harnesses/opencode/src",
+  "harnesses/copilot/package",
+  "harnesses/opencode/package",
+  "shared"
+]) {
+  for (const entry of await readdir(root, { recursive: true })) {
+    if (/\.(?:json|md|mjs|ts)$/u.test(entry) && !entry.includes(".test.")) {
+      sourceFiles.push(path.join(root, entry));
+    }
+  }
+}
+
 sourceFiles.sort();
 const sourceHash = createHash("sha256");
-for (const file of sourceFiles) sourceHash.update(file).update(await readFile(file));
+
+for (const file of sourceFiles) {
+  sourceHash.update(file).update(await readFile(file));
+}
 
 const fileDigest = async (file) =>
   createHash("sha256")
@@ -75,6 +123,7 @@ const manifestBase = {
   payloadOutputDigests
 };
 const manifestDigest = createHash("sha256").update(JSON.stringify(manifestBase)).digest("hex");
+
 await writeFile(
   path.join(outdir, "manifest.json"),
   `${JSON.stringify({ ...manifestBase, manifestDigest }, null, 2)}\n`

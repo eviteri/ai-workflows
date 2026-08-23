@@ -9,6 +9,7 @@ const execFileAsync = promisify(execFile);
 
 const runSmokeReview = async (harness) => {
   const root = await mkdtemp(path.join(os.tmpdir(), `ev-${harness}-smoke-`));
+
   await execFileAsync("git", ["init", root]);
   await execFileAsync("git", ["-C", root, "config", "user.email", "smoke@example.com"]);
   await execFileAsync("git", ["-C", root, "config", "user.name", "Smoke"]);
@@ -23,6 +24,7 @@ const runSmokeReview = async (harness) => {
     { cwd: root, maxBuffer: 10_000_000 }
   );
   const manifest = JSON.parse(await readFile(path.resolve("dist/manifest.json"), "utf8"));
+
   expect(result.stdout).toContain("No verified findings");
   expect(result.stdout).toContain("Run artifacts:");
   expect(manifest.entrypoints[`${harness}Harness`]).toBeDefined();

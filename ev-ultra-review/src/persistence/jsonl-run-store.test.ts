@@ -8,6 +8,7 @@ describe("JSONL run store", () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-store-"));
     const store = new JsonlRunStore(root);
     const artifact = await store.putArtifact("run", "bootstrap", { source: "test" });
+
     await store.append("run", {
       runId: "run",
       reviewRevision: 1,
@@ -22,6 +23,7 @@ describe("JSONL run store", () => {
     });
     expect(await store.events("run")).toHaveLength(1);
     const ledger = path.join(store.runDir("run"), "events.jsonl");
+
     await writeFile(ledger, "");
     await expect(store.events("run")).rejects.toBeInstanceOf(LedgerCorruption);
   });
@@ -29,6 +31,7 @@ describe("JSONL run store", () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-store-"));
     const store = new JsonlRunStore(root);
     const artifact = await store.putArtifact("run", "bootstrap", {});
+
     await store.append("run", {
       runId: "run",
       reviewRevision: 1,
@@ -42,6 +45,7 @@ describe("JSONL run store", () => {
     });
     const ledger = path.join(store.runDir("run"), "events.jsonl");
     const text = await readFile(ledger, "utf8");
+
     await writeFile(ledger, text.replace("bootstrap_planned", "run_cancelled"));
     await expect(store.events("run")).rejects.toBeInstanceOf(LedgerCorruption);
   });

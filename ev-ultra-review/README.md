@@ -121,8 +121,9 @@ Use `npm run format` to format maintained project files. Prettier and ESLint exc
 - `src/context/` and `src/review/` — profile, exhaustive coverage, policy matrix, analysis, verification, and rendering
 - `src/publication/` — Conventional Comments and deterministic authority gates
 - `src/security/` — package-owned canonicalization, redaction, and output validation
-- `harnesses/` — host-specific Copilot CLI and OpenCode adapters, metadata, templates, and installers; see [the harness compatibility guide](harnesses/README.md)
-- `skills/` — the two canonical bounded EV guidance skills
+- `harnesses/` — host-specific adapters, native package templates, and installers; see [the harness compatibility guide](harnesses/README.md)
+- `shared/skills/` — the single canonical source for the two bounded EV guidance skills
+- `build/` — tested build-time staging that injects shared skills into both native harness packages
 
 The shared core does not import either host SDK and never switches on a harness name. Harness composition injects the `HarnessModelRunner` boundary, and strict bindings block on unavailable or mismatched provider/model/variant observations.
 

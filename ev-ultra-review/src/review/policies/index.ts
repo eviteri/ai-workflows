@@ -54,14 +54,31 @@ const packsFor = (unit: CoverageUnit, profile: RepositoryProfile): string[] => {
   const result = ["baseline"];
   const path = unit.path.toLowerCase();
   const values = profile.detections.map((item) => item.value);
-  if (/\.(tsx?|jsx?|vue|svelte|html|css)$/.test(path)) result.push("frontend");
-  if (path.endsWith(".java") || values.includes("java")) result.push("java");
-  if (/(controller|route|api|openapi|graphql)/.test(path)) result.push("api");
-  if (/\.(kt|swift)$/.test(path) || /(android|ios|mobile)/.test(path)) result.push("mobile");
-  if (/\.(sql)$/.test(path) || /(migration|repository|dao|database)/.test(path))
+
+  if (/\.(tsx?|jsx?|vue|svelte|html|css)$/.test(path)) {
+    result.push("frontend");
+  }
+
+  if (path.endsWith(".java") || values.includes("java")) {
+    result.push("java");
+  }
+
+  if (/(controller|route|api|openapi|graphql)/.test(path)) {
+    result.push("api");
+  }
+
+  if (/\.(kt|swift)$/.test(path) || /(android|ios|mobile)/.test(path)) {
+    result.push("mobile");
+  }
+
+  if (/\.(sql)$/.test(path) || /(migration|repository|dao|database)/.test(path)) {
     result.push("data");
-  if (/(package(-lock)?\.json|pom\.xml|build\.gradle|go\.mod|requirements|pyproject)/.test(path))
+  }
+
+  if (/(package(-lock)?\.json|pom\.xml|build\.gradle|go\.mod|requirements|pyproject)/.test(path)) {
     result.push("dependencies");
+  }
+
   return [...new Set(result)];
 };
 
@@ -86,5 +103,6 @@ export const resolveDimensionPlan = (
       }))
     )
   );
+
   return { items, planDigest: canonicalDigest.json("ev.dimension-plan.v1", items) };
 };

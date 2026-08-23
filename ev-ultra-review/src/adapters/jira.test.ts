@@ -24,6 +24,7 @@ describe("Jira intent", () => {
       }
     };
     const issue = normalizeJiraIssue("APP-1", "100", fields);
+
     expect(issue.criteria).toHaveLength(1);
     expect(issue.criteria[0]?.adfJsonPointer).toContain("/content/1/content/0");
     expect(normalizeJiraIssue("APP-1", "100", fields).artifactDigest).toBe(issue.artifactDigest);

@@ -7,16 +7,32 @@ const patterns: Array<[RegExp, string]> = [
 
 export const redact = (value: string): { value: string; changed: boolean } => {
   let output = value;
-  for (const [pattern, replacement] of patterns) output = output.replace(pattern, replacement);
+
+  for (const [pattern, replacement] of patterns) {
+    output = output.replace(pattern, replacement);
+  }
+
   return { value: output, changed: output !== value };
 };
 
 export const validateOutput = (value: string): string[] => {
   const errors: string[] = [];
-  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value))
+
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value)) {
     errors.push("control_character");
-  if (/[\u202A-\u202E\u2066-\u2069]/u.test(value)) errors.push("bidi_control");
-  if (value.length > 100_000) errors.push("too_large");
-  if (redact(value).changed) errors.push("secret_pattern");
+  }
+
+  if (/[\u202A-\u202E\u2066-\u2069]/u.test(value)) {
+    errors.push("bidi_control");
+  }
+
+  if (value.length > 100_000) {
+    errors.push("too_large");
+  }
+
+  if (redact(value).changed) {
+    errors.push("secret_pattern");
+  }
+
   return errors;
 };

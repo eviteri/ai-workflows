@@ -1,4 +1,5 @@
 import { ScopedHttpTransport, type AdapterError } from "./http.js";
+
 export interface BitbucketPr {
   workspace: string;
   repository: string;
@@ -36,7 +37,11 @@ export class BitbucketAdapter {
     const base = `${this.origin}/2.0/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repository)}/pullrequests/${id}`;
     const init = { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) };
     const metadata = await this.transport.request(new URL(base), init, this.credential);
-    if (error(metadata)) return metadata;
+
+    if (error(metadata)) {
+      return metadata;
+    }
+
     const value = (await metadata.json()) as {
       title?: string;
       state?: string;
@@ -49,13 +54,19 @@ export class BitbucketAdapter {
       { headers: { Accept: "text/plain" }, ...(signal ? { signal } : {}) },
       this.credential
     );
-    if (error(diffResponse)) return diffResponse;
-    if (!value.title || !value.source?.commit?.hash || !value.destination?.commit?.hash)
+
+    if (error(diffResponse)) {
+      return diffResponse;
+    }
+
+    if (!value.title || !value.source?.commit?.hash || !value.destination?.commit?.hash) {
       return {
         kind: "contract_violation",
         retryable: false,
         message: "Bitbucket PR response omitted immutable identity fields"
       };
+    }
+
     return {
       workspace,
       repository,
@@ -78,26 +89,36 @@ export class BitbucketAdapter {
       `${this.origin}/2.0/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repository)}/pullrequests/${id}/comments`
     );
     const result: Array<{ id: number; actorUuid: string; body: string }> = [];
+
     while (url) {
       const response = await this.transport.request(
         url,
         { headers: { Accept: "application/json" } },
         this.credential
       );
-      if (error(response)) return response;
+
+      if (error(response)) {
+        return response;
+      }
+
       const page = (await response.json()) as {
         values?: Array<{ id?: number; user?: { uuid?: string }; content?: { raw?: string } }>;
         next?: string;
       };
-      for (const item of page.values ?? [])
-        if (item.id !== undefined)
+
+      for (const item of page.values ?? []) {
+        if (item.id !== undefined) {
           result.push({
             id: item.id,
             actorUuid: item.user?.uuid ?? "",
             body: item.content?.raw ?? ""
           });
+        }
+      }
+
       url = page.next ? new URL(page.next) : undefined;
     }
+
     return result;
   }
 
@@ -119,18 +140,25 @@ export class BitbucketAdapter {
       },
       this.credential
     );
-    if (error(response)) return response;
+
+    if (error(response)) {
+      return response;
+    }
+
     const value = (await response.json()) as {
       id?: number;
       user?: { uuid?: string };
       content?: { raw?: string };
     };
-    if (value.id === undefined)
+
+    if (value.id === undefined) {
       return {
         kind: "contract_violation",
         retryable: false,
         message: "Bitbucket write response omitted comment ID"
       };
+    }
+
     return { id: value.id, actorUuid: value.user?.uuid ?? "", body: value.content?.raw ?? body };
   }
 }

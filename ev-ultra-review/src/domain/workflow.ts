@@ -9,7 +9,9 @@ export const STAGES = [
   "render_and_quality",
   "finalize"
 ] as const;
+
 export type StageId = (typeof STAGES)[number];
+
 export type StepOutcome =
   "pending" | "running" | "succeeded" | "failed" | "blocked" | "not_applicable";
 
@@ -20,6 +22,7 @@ export interface StageState {
   artifactIds: string[];
   errors: string[];
 }
+
 export interface ReviewState {
   runId: string;
   reviewRevision: number;
@@ -34,8 +37,11 @@ export interface ReviewState {
 
 export const initialState = (runId: string): ReviewState => {
   const stages = {} as Record<StageId, StageState>;
-  for (const id of STAGES)
+
+  for (const id of STAGES) {
     stages[id] = { id, outcome: "pending", attempt: 0, artifactIds: [], errors: [] };
+  }
+
   return {
     runId,
     reviewRevision: 1,

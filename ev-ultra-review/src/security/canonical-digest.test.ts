@@ -11,6 +11,7 @@ describe("CanonicalDigest", () => {
   });
   it("normalizes LF only for the text contract", () => {
     const service = new CanonicalDigest();
+
     expect(
       service.digest({
         canonicalization: "utf8-lf",

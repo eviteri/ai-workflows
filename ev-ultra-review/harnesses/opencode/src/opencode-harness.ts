@@ -6,6 +6,7 @@ import type {
   ModelPreflight,
   ModelRole
 } from "../../../src/domain/harness.js";
+
 export interface OpenCodeHostBridge {
   inspect(binding: ModelBinding): Promise<{
     available: boolean;
@@ -31,6 +32,7 @@ export interface OpenCodeHostBridge {
     messageId: string;
   }>;
 }
+
 export class OpenCodeHarness implements HarnessModelRunner {
   constructor(private readonly bridge: OpenCodeHostBridge) {}
 
@@ -40,20 +42,26 @@ export class OpenCodeHarness implements HarnessModelRunner {
   }): Promise<ModelPreflight> {
     const errors: string[] = [];
     const attestations = [];
+
     for (const role of plan.requiredRoles) {
       const binding = plan.bindings[role];
+
       if (!binding) {
         errors.push(`Missing binding for ${role}`);
         continue;
       }
+
       const observed = await this.bridge.inspect(binding);
+
       if (
         !observed.available ||
         observed.providerId !== binding.providerId ||
         observed.modelId !== binding.modelId ||
         observed.variant !== binding.variant
-      )
+      ) {
         errors.push(`Explicit provider/model/variant mismatch for ${role}`);
+      }
+
       attestations.push({
         source: "host_runtime" as const,
         agentId: binding.agentId,
@@ -69,6 +77,7 @@ export class OpenCodeHarness implements HarnessModelRunner {
         digest: canonicalDigest.json("ev.binding-attestation.v1", observed)
       });
     }
+
     return {
       status: errors.length ? "blocked" : "passed",
       bindingAttestations: attestations,
@@ -92,13 +101,17 @@ export class OpenCodeHarness implements HarnessModelRunner {
     const beforeRaw = await this.bridge.inspect(request.binding);
     const response = await this.bridge.invoke<T>(request);
     const afterRaw = await this.bridge.inspect(request.binding);
-    for (const item of [beforeRaw, response, afterRaw])
+
+    for (const item of [beforeRaw, response, afterRaw]) {
       if (
         item.providerId !== request.binding.providerId ||
         item.modelId !== request.binding.modelId ||
         item.variant !== request.binding.variant
-      )
+      ) {
         throw new Error("OpenCode binding drift");
+      }
+    }
+
     const attest = (raw: typeof beforeRaw) => ({
       source: "session_configuration" as const,
       agentId: request.binding.agentId,
@@ -113,6 +126,7 @@ export class OpenCodeHarness implements HarnessModelRunner {
       unobservableFields: ["response.reasoningEffort"],
       digest: canonicalDigest.json("ev.binding-attestation.v1", raw)
     });
+
     return {
       id: response.messageId,
       output: response.output,

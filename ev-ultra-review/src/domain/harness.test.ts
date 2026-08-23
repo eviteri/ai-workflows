@@ -61,12 +61,13 @@ describe("HarnessModelRunner contract", () => {
       contextSelectionManifestDigest: "c",
       jsonSchema: {}
     };
+
     expect((await copilot.invoke(request)).output).toEqual((await opencode.invoke(request)).output);
   });
 
   it("exposes the same roles through host-specific agent formats", async () => {
-    const copilotRoot = path.resolve("harnesses", "copilot", "agents");
-    const openCodeRoot = path.resolve("harnesses", "opencode", "template", ".opencode", "agents");
+    const copilotRoot = path.resolve("harnesses", "copilot", "package", "agents");
+    const openCodeRoot = path.resolve("harnesses", "opencode", "package", ".opencode", "agents");
     const [copilotFiles, openCodeFiles] = await Promise.all([
       readdir(copilotRoot),
       readdir(openCodeRoot)
@@ -80,6 +81,7 @@ describe("HarnessModelRunner contract", () => {
       readFile(path.join(copilotRoot, "ev-reviewer.agent.md"), "utf8"),
       readFile(path.join(openCodeRoot, "ev-reviewer.md"), "utf8")
     ]);
+
     expect(copilotAgent).toContain("disable-model-invocation:");
     expect(copilotAgent).not.toContain("\nmode:");
     expect(openCodeAgent).toContain("\nmode:");

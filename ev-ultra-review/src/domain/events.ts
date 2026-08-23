@@ -41,6 +41,7 @@ export const EVENT_TYPES = [
   "publication_partial",
   "publication_failed"
 ] as const;
+
 export type RunEventType = (typeof EVENT_TYPES)[number];
 
 export interface RunEvent {
@@ -64,6 +65,7 @@ export interface RunEvent {
   eventDigest: string;
   validationErrors?: string[];
 }
+
 export type NewRunEvent = Omit<
   RunEvent,
   | "schemaVersion"

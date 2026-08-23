@@ -37,6 +37,7 @@ export interface CapabilityProviderManifest {
   conformanceArtifactId: string;
   allowedOperations: string[];
 }
+
 export type CapabilityBinding = GuidanceBinding | CapabilityProviderManifest;
 
 export const resolveCapability = (
@@ -47,8 +48,14 @@ export const resolveCapability = (
   const executables = matching.filter(
     (item): item is CapabilityProviderManifest => item.kind === "executable_provider"
   );
-  if (executables.some((item) => !item.providerId.startsWith("ev-core-")))
+
+  if (executables.some((item) => !item.providerId.startsWith("ev-core-"))) {
     throw new Error("V1 rejects third-party executable providers");
-  if (executables.length > 1) throw new Error(`Ambiguous executable providers for ${capabilityId}`);
+  }
+
+  if (executables.length > 1) {
+    throw new Error(`Ambiguous executable providers for ${capabilityId}`);
+  }
+
   return executables[0] ?? (matching.length === 1 ? matching[0] : undefined);
 };

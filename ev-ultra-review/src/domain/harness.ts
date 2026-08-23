@@ -1,4 +1,5 @@
 export type ModelRole = "coordinator" | "intent_reader" | "risk_analyzer" | "finding_verifier";
+
 export interface ModelBinding {
   agentId: string;
   providerId: string;
@@ -7,6 +8,7 @@ export interface ModelBinding {
   reasoningEffort?: string;
   profileDigest: string;
 }
+
 export interface BindingAttestation {
   source: "host_runtime" | "session_configuration" | "response_metadata";
   agentId: string;
@@ -21,6 +23,7 @@ export interface BindingAttestation {
   unobservableFields: string[];
   digest: string;
 }
+
 export interface ModelPreflight {
   status: "passed" | "blocked";
   bindingAttestations: BindingAttestation[];
@@ -29,6 +32,7 @@ export interface ModelPreflight {
   policyDigest: string;
   errors: string[];
 }
+
 export interface ModelAttempt<T> {
   id: string;
   output: T;
@@ -47,6 +51,7 @@ export interface ModelAttempt<T> {
     observationAuthority: "session" | "response";
   };
 }
+
 export interface HarnessModelRunner {
   preflight(plan: {
     requiredRoles: ModelRole[];

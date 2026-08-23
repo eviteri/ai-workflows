@@ -15,6 +15,7 @@ describe("FeedbackController", () => {
       missingEvidenceIds: [],
       output: { bad: true }
     };
+
     expect(controller.reject(input).allowedNextAction).toBe("retry_same_step");
     expect(controller.reject({ ...input, rejectedAttemptId: "y" }).allowedNextAction).toBe(
       "blocked"

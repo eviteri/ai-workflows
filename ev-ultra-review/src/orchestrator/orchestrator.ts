@@ -46,6 +46,7 @@ export class ReviewService {
       source,
       jiraKeys: options.jiraKeys ?? []
     });
+
     await append({
       type: "bootstrap_planned",
       stepId: "bootstrap",
@@ -56,6 +57,7 @@ export class ReviewService {
     });
     const title = decideJiraTitle("");
     const titleArtifact = await this.store.putArtifact(runId, "jira-title-decision", title);
+
     await append({
       type: "jira_title_decided",
       stepId: "bootstrap",
@@ -69,6 +71,7 @@ export class ReviewService {
       titleDecisionDigest: title.decisionDigest,
       feedback: config.feedback
     });
+
     await append({
       type: "run_planned",
       stepId: "bootstrap",
@@ -98,8 +101,11 @@ export class ReviewService {
           }
         : { applicability: "not_applicable", reason: "No Jira context supplied for non-PR source." }
     });
-    if (options.jiraKeys?.length)
+
+    if (options.jiraKeys?.length) {
       throw new Error(`Run ${runId} blocked: explicit Jira context requires a qualified provider`);
+    }
+
     const coverage = planCoverage(snapshot);
     const dimensionPlan = resolveDimensionPlan(coverage.units, profile);
     const stage3 = await this.stage(runId, append, "coverage_and_context", {
@@ -183,6 +189,7 @@ export class ReviewService {
         stage6.artifactId
       ]
     });
+
     await writeFile(
       path.join(this.store.runDir(runId), "review.json"),
       `${JSON.stringify(result, null, 2)}\n`,
@@ -197,6 +204,7 @@ export class ReviewService {
       payloadArtifactId: stage8.artifactId,
       payloadDigest: stage8.digest
     });
+
     return result;
   }
 
@@ -216,6 +224,7 @@ export class ReviewService {
       payloadDigest: canonicalDigest.json("ev.step-start.v1", { stageId })
     });
     const artifact = await this.store.putArtifact(runId, stageId, value);
+
     await append({
       type: "artifact_accepted",
       stepId: stageId,
@@ -232,6 +241,7 @@ export class ReviewService {
       payloadArtifactId: artifact.artifactId,
       payloadDigest: artifact.digest
     });
+
     return artifact;
   }
 }

@@ -6,9 +6,11 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ReviewService } from "./orchestrator.js";
 const exec = promisify(execFile);
+
 describe("local review", () => {
   it("finalizes all eight stages and reports a rule-backed changed secret", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-review-"));
+
     await exec("git", ["init", root]);
     await exec("git", ["-C", root, "config", "user.email", "test@example.com"]);
     await exec("git", ["-C", root, "config", "user.name", "Test"]);
@@ -21,6 +23,7 @@ describe("local review", () => {
     );
     const service = new ReviewService(root);
     const result = await service.reviewLocal({ kind: "working_tree" });
+
     expect(result.findings).toHaveLength(1);
     expect((await service.store.state(result.runId)).finalized).toBe(true);
     expect(result.coverage.dimensions).toBeGreaterThanOrEqual(8);

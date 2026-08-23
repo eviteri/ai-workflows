@@ -6,6 +6,7 @@ export interface AdfNode {
   attrs?: Record<string, unknown>;
   content?: AdfNode[];
 }
+
 export interface NormalizedCriterion {
   issueKey: string;
   jiraIssueId: string;
@@ -17,6 +18,7 @@ export interface NormalizedCriterion {
   criterionId: string;
   criterionDigest: string;
 }
+
 export interface NormalizedJiraIssue {
   issueKey: string;
   jiraIssueId: string;
@@ -31,6 +33,7 @@ const normalize = (value: string): string => value.normalize("NFKC").replace(/\s
 
 export const extractJiraKeys = (title: string, pattern = "\\b[A-Z][A-Z0-9]+-\\d+\\b"): string[] => {
   const regex = new RegExp(pattern, "gu");
+
   return [...new Set(title.match(regex) ?? [])];
 };
 
@@ -54,6 +57,7 @@ export const decideJiraTitle = (
     recognizerVersion: "jira-key-v1",
     detectedKeys
   };
+
   return { ...base, decisionDigest: canonicalDigest.json("ev.jira-title-decision.v1", base) };
 };
 
@@ -67,15 +71,24 @@ export const normalizeJiraIssue = (
   const criteria: NormalizedCriterion[] = [];
   const ambiguities: NormalizedJiraIssue["ambiguities"] = [];
   let ordinal = 0;
+
   for (const fieldId of configuredFieldIds) {
     const root = fields[fieldId];
-    if (!root) continue;
+
+    if (!root) {
+      continue;
+    }
+
     let underHeading = false;
+
     const walk = (node: AdfNode, pointer: string): void => {
-      if (node.type === "heading")
+      if (node.type === "heading") {
         underHeading = headings.includes(normalize(text(node)).toLocaleLowerCase("en"));
+      }
+
       if (underHeading && (node.type === "listItem" || node.type === "taskItem")) {
         const normalizedText = normalize(text(node));
+
         if (normalizedText) {
           ordinal += 1;
           const base = {
@@ -88,23 +101,29 @@ export const normalizeJiraIssue = (
             normalizationVersion: "adf-ac-v1"
           };
           const criterionId = canonicalDigest.json("ev.jira-criterion-id.v1", base);
+
           criteria.push({
             ...base,
             criterionId,
             criterionDigest: canonicalDigest.json("ev.jira-criterion.v1", { ...base, criterionId })
           });
-        } else
+        } else {
           ambiguities.push({
             fieldId,
             adfJsonPointers: [pointer],
             reason: "Acceptance criterion contains no deterministic text"
           });
+        }
       }
+
       (node.content ?? []).forEach((child, index) => walk(child, `${pointer}/content/${index}`));
     };
+
     walk(root, `/fields/${fieldId}`);
   }
+
   const base = { issueKey, jiraIssueId, criteria, ambiguities };
+
   return {
     ...base,
     artifactDigest: canonicalDigest.json("ev.jira-issue.v1", base, "ev.jira-issue.v1")

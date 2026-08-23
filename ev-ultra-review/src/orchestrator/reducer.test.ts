@@ -36,6 +36,7 @@ describe("workflow reducer", () => {
       initialState("r"),
       event(1, "GENESIS", "bootstrap_planned", "bootstrap", ["a"])
     );
+
     state = reduceEvent(state, event(2, "e1", "jira_title_decided", "bootstrap", ["b"]));
     state = reduceEvent(state, event(3, "e2", "run_planned", "bootstrap", ["c"]));
     expect(() => reduceEvent(state, event(4, "e3", "step_started", "analyze"))).toThrow(
@@ -47,6 +48,7 @@ describe("workflow reducer", () => {
       initialState("r"),
       event(1, "GENESIS", "bootstrap_planned", "bootstrap", ["a"])
     );
+
     state = reduceEvent(state, event(2, "e1", "jira_title_decided", "bootstrap", ["b"]));
     state = reduceEvent(state, event(3, "e2", "run_planned", "bootstrap", ["c"]));
     state = reduceEvent(state, event(4, "e3", "step_started", STAGES[0]));

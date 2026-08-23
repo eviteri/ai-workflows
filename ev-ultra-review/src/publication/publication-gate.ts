@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { canonicalDigest } from "../security/canonical-digest.js";
 import type { ReviewResult } from "../review/renderer.js";
+
 export interface PublicationIdentity {
   expectedActorUuid: string;
   markerKeyId: string;
@@ -10,6 +11,7 @@ export interface PublicationIdentity {
   provenanceArtifactId: string;
   identityDigest: string;
 }
+
 export interface PublicationAction {
   kind: "inline_create" | "top_level_clean_create" | "reply_create";
   findingId?: string;
@@ -19,6 +21,7 @@ export interface PublicationAction {
   publicationKey: string;
   payloadDigest: string;
 }
+
 export interface PublicationIntent {
   destination: { workspace: string; repository: string; pullRequestId: number };
   headSha: string;
@@ -28,6 +31,7 @@ export interface PublicationIntent {
   evidenceDigests: string[];
   intentDigest: string;
 }
+
 export interface InteractiveApproval {
   authority: "human";
   intentDigest: string;
@@ -36,6 +40,7 @@ export interface InteractiveApproval {
   expiresAt: string;
   approvalDigest: string;
 }
+
 export interface TrustedAutomationPolicy {
   schemaVersion: 1;
   allowedDestinations: Array<{ workspace: string; repository: string }>;
@@ -49,7 +54,9 @@ export interface TrustedAutomationPolicy {
   trustArtifactId: string;
   source: "explicit_cli_path" | "trusted_base_revision";
 }
+
 const authorizedPublicationBrand: unique symbol = Symbol("AuthorizedPublication");
+
 export interface AuthorizedPublication {
   readonly [authorizedPublicationBrand]: true;
   authorizationArtifactId: string;
@@ -64,8 +71,10 @@ export const prepareIntent = (
   titleDigest: string,
   identity: PublicationIdentity
 ): PublicationIntent => {
-  if (result.limitations.some((item) => /blocked|unsupported|partial|stale/i.test(item)))
+  if (result.limitations.some((item) => /blocked|unsupported|partial|stale/i.test(item))) {
     throw new Error("Partial or blocked review cannot be published");
+  }
+
   const actions: PublicationAction[] = result.findings.length
     ? result.findings.map((finding) => {
         const body = serializeFinding(finding);
@@ -77,6 +86,7 @@ export const prepareIntent = (
           placement,
           fingerprint: finding.id
         });
+
         return {
           kind: "inline_create",
           findingId: finding.id,
@@ -110,6 +120,7 @@ export const prepareIntent = (
     evidenceDigests: result.findings.flatMap((item) => item.evidenceIds),
     publicationIdentityDigest: identity.identityDigest
   };
+
   return {
     ...base,
     intentDigest: canonicalDigest.json("ev.publication-intent.v1", base, "ev.publication-intent.v1")
@@ -118,6 +129,7 @@ export const prepareIntent = (
 
 const serializeFinding = (finding: ReviewResult["findings"][number]): string => {
   const label = finding.proposedSeverity === "minor" ? "suggestion" : "issue";
+
   return `${label} (${finding.blocking ? "blocking" : "non-blocking"}): ${finding.title}\n\n${finding.impact}\n\nEvidence: ${finding.claim}\n\nValidation: ${finding.attemptedDisproof}\n\nSuggested direction: ${finding.remediationDirection}`;
 };
 
@@ -130,22 +142,30 @@ export class PublicationGate {
     authority: InteractiveApproval | TrustedAutomationPolicy
   ): AuthorizedPublication {
     const { identityDigest, ...identityProjection } = identity;
-    if (identityDigest !== canonicalDigest.json("ev.publication-identity.v1", identityProjection))
+
+    if (identityDigest !== canonicalDigest.json("ev.publication-identity.v1", identityProjection)) {
       throw new Error("Publication identity digest mismatch");
+    }
+
     let authorizationArtifactId: string;
+
     if ("authority" in authority) {
       if (
         authority.intentDigest !== intent.intentDigest ||
         authority.publicationIdentityDigest !== identity.identityDigest ||
         new Date(authority.expiresAt) <= new Date() ||
         this.consumedNonces.has(authority.nonce)
-      )
+      ) {
         throw new Error("Interactive approval mismatch, expiry, or replay");
+      }
+
       this.consumedNonces.add(authority.nonce);
       authorizationArtifactId = authority.approvalDigest;
     } else {
-      if (authority.expiresAt && new Date(authority.expiresAt) <= new Date())
+      if (authority.expiresAt && new Date(authority.expiresAt) <= new Date()) {
         throw new Error("Automation policy expired");
+      }
+
       if (
         !authority.allowedDestinations.some(
           (item) =>
@@ -154,10 +174,13 @@ export class PublicationGate {
         ) ||
         authority.expectedActorUuid !== identity.expectedActorUuid ||
         authority.markerKeyId !== identity.markerKeyId
-      )
+      ) {
         throw new Error("Automation policy does not authorize destination or identity");
+      }
+
       authorizationArtifactId = authority.trustArtifactId;
     }
+
     return {
       [authorizedPublicationBrand]: true,
       authorizationArtifactId,
@@ -184,6 +207,7 @@ export const createInteractiveApproval = (
     nonce: randomBytes(24).toString("base64url"),
     expiresAt: new Date(Date.now() + ttlMs).toISOString()
   };
+
   return { ...base, approvalDigest: canonicalDigest.json("ev.interactive-approval.v1", base) };
 };
 
@@ -202,5 +226,6 @@ export const signMarker = (
     expectedActorUuid: identity.expectedActorUuid,
     markerKeyId: identity.markerKeyId
   });
+
   return createHmac("sha256", key).update(tuple).digest("base64url");
 };

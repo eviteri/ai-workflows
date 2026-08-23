@@ -6,27 +6,29 @@ The TypeScript workflow, domain contracts, role semantics, and canonical EV skil
 
 - `src/domain/harness.ts` defines `HarnessModelRunner` and model-binding attestations.
 - `src/orchestrator/` owns workflow state and validation.
-- `skills/` is the canonical source for reusable EV skills.
-- `harnesses/copilot/skills/` contains packaged, drift-tested copies for the Copilot plugin.
-- The OpenCode installer copies the same canonical skills into `.opencode/skills/`.
+- `shared/skills/` is the only committed canonical source for reusable EV skills.
+- `build/harness-packager.mjs` injects those skills into both native package layouts.
+- `dist/harnesses/` contains generated, installable packages and is never hand-maintained.
 
 ## Copilot
 
-`harnesses/copilot/` is an installable Copilot CLI plugin:
+`harnesses/copilot/package/` describes the native Copilot CLI plugin root:
 
-- `plugin.json` declares agents, skills, and hooks.
-- `agents/*.agent.md` uses Copilot frontmatter such as `tools`, `model`, `reasoningEffort`, `disable-model-invocation`, and `user-invocable`.
-- `hooks.json` and `bin/hook.mjs` implement Copilot lifecycle enforcement.
-- `src/` implements the Copilot host bridge.
+- `package/plugin.json` declares agents, generated skills, and hooks.
+- `package/agents/*.agent.md` uses Copilot frontmatter such as `tools`, `model`, `reasoningEffort`, `disable-model-invocation`, and `user-invocable`.
+- `package/hooks.json` and `package/bin/hook.mjs` implement Copilot lifecycle enforcement.
+- `src/` and `install.mjs` remain outside the host package as adapter and installer source.
 
 ## OpenCode
 
-`harnesses/opencode/` is an installation template rather than a Copilot-style plugin:
+`harnesses/opencode/package/.opencode/` describes the native OpenCode project package:
 
-- `template/.opencode/agents/*.md` uses OpenCode `mode`, `hidden`, `steps`, and `permission` fields.
-- `template/.opencode/plugins/` contains the OpenCode plugin/tool loader.
-- `template/.opencode/commands/` contains the OpenCode command.
-- `src/` implements the OpenCode host bridge.
+- `package/.opencode/agents/*.md` uses OpenCode `mode`, `hidden`, `steps`, and `permission` fields.
+- `package/.opencode/plugins/` contains the OpenCode plugin/tool loader.
+- `package/.opencode/commands/` contains the OpenCode command.
+- `src/` and `install.mjs` remain outside the host package as adapter and installer source.
+
+Neither source package commits a skill copy. A build stages `shared/skills/` as `dist/harnesses/copilot/package/skills/` and `dist/harnesses/opencode/package/.opencode/skills/`. The Copilot installer gives its generated package root to the plugin manager; the OpenCode installer copies files from its generated `.opencode` tree while recording ownership digests.
 
 The role IDs and behavioral purpose stay aligned across harnesses, but host permissions and metadata are expressed in the format each runtime actually supports.
 

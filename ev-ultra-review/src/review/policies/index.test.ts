@@ -10,6 +10,7 @@ const profile = {
   commands: [],
   profileDigest: "p"
 };
+
 describe("review policy resolver", () => {
   it("activates overlapping Java API data and dependency packs", () => {
     const unit = {
@@ -23,6 +24,7 @@ describe("review policy resolver", () => {
     const packs = new Set(
       resolveDimensionPlan([unit], profile).items.map((item) => item.policyPackId)
     );
+
     expect(packs).toEqual(new Set(["baseline", "java", "api", "data"]));
   });
   it("does not invent framework packs for unknown text", () => {
@@ -39,6 +41,7 @@ describe("review policy resolver", () => {
         (item) => item.policyPackId
       )
     );
+
     expect(packs).toEqual(new Set(["baseline"]));
   });
 });

@@ -1,4 +1,5 @@
 import type { VerifiedFinding } from "../domain/artifacts.js";
+
 export interface ReviewResult {
   runId: string;
   source: string;
@@ -21,6 +22,7 @@ export interface ReviewResult {
 
 export const renderMarkdown = (result: ReviewResult): string => {
   const counts = { critical: 0, major: 0, minor: 0 };
+
   result.findings.forEach((item) => (counts[item.proposedSeverity] += 1));
   const lines = [
     "## Review Summary",
@@ -38,8 +40,12 @@ export const renderMarkdown = (result: ReviewResult): string => {
     "## Findings",
     ""
   ];
-  if (!result.findings.length) lines.push("No findings survived verification.", "");
-  for (const finding of result.findings)
+
+  if (!result.findings.length) {
+    lines.push("No findings survived verification.", "");
+  }
+
+  for (const finding of result.findings) {
     lines.push(
       `### ${finding.proposedSeverity.toUpperCase()} — ${finding.title}`,
       "",
@@ -51,6 +57,8 @@ export const renderMarkdown = (result: ReviewResult): string => {
       `**Suggested direction:** ${finding.remediationDirection}`,
       ""
     );
+  }
+
   lines.push(
     "## Validation performed",
     "",
@@ -73,5 +81,6 @@ export const renderMarkdown = (result: ReviewResult): string => {
     `Run \`${result.runId}\` · workflow 1.0.0 · review digest \`${result.reviewDigest}\``,
     ""
   );
+
   return `${lines.join("\n")}\n`;
 };

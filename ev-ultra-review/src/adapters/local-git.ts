@@ -5,10 +5,12 @@ import path from "node:path";
 import { canonicalDigest } from "../security/canonical-digest.js";
 
 const execFileAsync = promisify(execFile);
+
 export type LocalSource =
   | { kind: "working_tree" }
   | { kind: "range"; range: string }
   | { kind: "branch"; branch: string; target: string };
+
 export interface SnapshotFileRecord {
   path: string;
   digest: string;
@@ -17,6 +19,7 @@ export interface SnapshotFileRecord {
   symlink: boolean;
   bytesBase64url: string;
 }
+
 export interface LocalSnapshot {
   source: LocalSource;
   repositoryRoot: string;
@@ -35,17 +38,21 @@ const git = async (root: string, argv: string[]): Promise<string> => {
     maxBuffer: 20_000_000,
     env: { PATH: process.env.PATH ?? "" }
   });
+
   return result.stdout;
 };
 
 const safePath = (value: string): string => {
   const normalized = value.replaceAll("\\", "/");
+
   if (
     path.posix.isAbsolute(normalized) ||
     normalized.split("/").some((part) => part === ".." || part === ".") ||
     normalized.startsWith(".ev-ultra-review/")
-  )
+  ) {
     throw new Error(`Unsafe snapshot path: ${value}`);
+  }
+
   return normalized;
 };
 
@@ -57,6 +64,7 @@ export class LocalGitAdapter {
     let baseSha: string | undefined;
     let diff: string;
     let changed: string[];
+
     if (source.kind === "working_tree") {
       const before = await git(root, ["status", "--porcelain=v2", "-z"]);
       const staged = await git(root, ["diff", "--cached", "--binary", "--no-ext-diff"]);
@@ -64,14 +72,18 @@ export class LocalGitAdapter {
       const untracked = (await git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))
         .split("\0")
         .filter((item) => Boolean(item) && !item.startsWith(".ev-ultra-review/"));
+
       diff = `${staged}${unstaged}`;
       changed = [...new Set([...parseDiffPaths(diff), ...untracked])]
         .filter((item) => !item.startsWith(".ev-ultra-review/"))
         .sort();
       const files = await this.readFiles(repositoryRoot, changed);
       const after = await git(root, ["status", "--porcelain=v2", "-z"]);
-      if (before !== after || headSha !== (await git(root, ["rev-parse", "HEAD"])).trim())
+
+      if (before !== after || headSha !== (await git(root, ["rev-parse", "HEAD"])).trim()) {
         throw new Error("Working tree changed during snapshot acquisition");
+      }
+
       const scopeDigest = canonicalDigest.json(
         "ev.scope.v1",
         {
@@ -84,6 +96,7 @@ export class LocalGitAdapter {
         },
         "ev.scope.v1"
       );
+
       return {
         source,
         repositoryRoot,
@@ -96,13 +109,17 @@ export class LocalGitAdapter {
           "Working-tree collection detects ordinary concurrent edits but is not an OS-atomic hostile-process snapshot."
       };
     }
+
     const range = source.kind === "range" ? source.range : `${source.target}...${source.branch}`;
     const parts = range.split("...");
+
     baseSha = (await git(root, ["rev-parse", parts[0] ?? range])).trim();
     const resolvedHead = (await git(root, ["rev-parse", parts[1] ?? range])).trim();
+
     diff = await git(root, ["diff", "--binary", "--no-ext-diff", `${baseSha}...${resolvedHead}`]);
     changed = parseDiffPaths(diff);
     const files = await this.readFiles(repositoryRoot, changed);
+
     return {
       source,
       repositoryRoot,
@@ -127,30 +144,44 @@ export class LocalGitAdapter {
 
   private async readFiles(root: string, paths: string[]): Promise<SnapshotFileRecord[]> {
     const records: SnapshotFileRecord[] = [];
+
     for (const raw of paths) {
       const relative = safePath(raw);
-      if (relative.startsWith(".ev-ultra-review/")) continue;
+
+      if (relative.startsWith(".ev-ultra-review/")) {
+        continue;
+      }
+
       const absolute = path.join(root, relative);
       let pre;
+
       try {
         pre = await lstat(absolute);
       } catch {
         continue;
       }
-      if (pre.isDirectory()) continue;
+
+      if (pre.isDirectory()) {
+        continue;
+      }
+
       const handle = await open(absolute, "r");
+
       try {
         const opened = await handle.stat();
         const bytes = await handle.readFile();
         const after = await handle.stat();
         const post = await stat(absolute);
+
         if (
           opened.dev !== after.dev ||
           opened.ino !== after.ino ||
           after.size !== post.size ||
           after.mtimeMs !== post.mtimeMs
-        )
+        ) {
           throw new Error(`File changed during read: ${relative}`);
+        }
+
         records.push({
           path: relative,
           digest: canonicalDigest.bytes("ev.snapshot-file.v1", bytes),
@@ -163,6 +194,7 @@ export class LocalGitAdapter {
         await handle.close();
       }
     }
+
     return records.sort((a, b) => a.path.localeCompare(b.path, "en"));
   }
 }

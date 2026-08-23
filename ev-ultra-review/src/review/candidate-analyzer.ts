@@ -11,6 +11,7 @@ interface Rule {
   severity: "critical" | "major" | "minor";
   remediation: string;
 }
+
 const rules: Rule[] = [
   {
     id: "secret-literal",
@@ -34,6 +35,7 @@ const rules: Rule[] = [
       "Handle the expected failure explicitly or preserve it for the caller with appropriate context."
   }
 ];
+
 export interface AnalysisOutput {
   candidates: CandidateFinding[];
   evidence: Evidence[];
@@ -54,20 +56,31 @@ export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]):
   let currentPath = "";
   let newLine = 0;
   let oldLine = 0;
+
   for (const line of snapshot.diff.split("\n")) {
     const file = line.match(/^\+\+\+ b\/(.+)$/);
-    if (file?.[1]) currentPath = file[1];
+
+    if (file?.[1]) {
+      currentPath = file[1];
+    }
+
     const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
+
     if (hunk) {
       oldLine = Number(hunk[1]);
       newLine = Number(hunk[2]);
       continue;
     }
-    if (!currentPath) continue;
+
+    if (!currentPath) {
+      continue;
+    }
+
     const changedLine = line.startsWith("+") && !line.startsWith("+++");
     const locationLine = changedLine ? newLine : oldLine;
-    if (changedLine)
-      for (const rule of rules)
+
+    if (changedLine) {
+      for (const rule of rules) {
         if (rule.pattern.test(line)) {
           const diffEvidenceId = canonicalDigest.json("ev.evidence.diff.v1", {
             currentPath,
@@ -77,6 +90,7 @@ export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]):
           const contextEvidenceId =
             snapshot.files.find((item) => item.path === currentPath)?.digest ??
             snapshot.scopeDigest;
+
           evidence.push({
             id: diffEvidenceId,
             kind: "diff",
@@ -109,6 +123,7 @@ export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]):
             { rule: rule.id, currentPath, locationLine, scope: snapshot.scopeDigest },
             "ev.finding.v1"
           );
+
           candidates.push({
             id,
             title: rule.title,
@@ -131,9 +146,18 @@ export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]):
             .find((item) => item.unitId === units.find((unit) => unit.path === currentPath)?.unitId)
             ?.candidateIds.push(id);
         }
-    if (!line.startsWith("-")) newLine += 1;
-    if (!line.startsWith("+")) oldLine += 1;
+      }
+    }
+
+    if (!line.startsWith("-")) {
+      newLine += 1;
+    }
+
+    if (!line.startsWith("+")) {
+      oldLine += 1;
+    }
   }
+
   return { candidates, evidence, unitResults };
 };
 

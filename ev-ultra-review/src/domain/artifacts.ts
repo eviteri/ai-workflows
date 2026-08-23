@@ -11,6 +11,7 @@ export const sourceLocationSchema = z
     ])
   })
   .strict();
+
 export type SourceLocation = z.infer<typeof sourceLocationSchema>;
 
 export const evidenceSchema = z
@@ -38,6 +39,7 @@ export const evidenceSchema = z
     location: sourceLocationSchema.optional()
   })
   .strict();
+
 export type Evidence = z.infer<typeof evidenceSchema>;
 
 export const candidateFindingSchema = z
@@ -52,6 +54,7 @@ export const candidateFindingSchema = z
     evidenceIds: z.array(z.string()).min(2)
   })
   .strict();
+
 export type CandidateFinding = z.infer<typeof candidateFindingSchema>;
 
 export const verifiedFindingSchema = candidateFindingSchema
@@ -64,6 +67,7 @@ export const verifiedFindingSchema = candidateFindingSchema
     blocking: z.boolean().default(false)
   })
   .strict();
+
 export type VerifiedFinding = z.infer<typeof verifiedFindingSchema>;
 
 export interface Artifact<T = unknown> {
@@ -73,6 +77,7 @@ export interface Artifact<T = unknown> {
   value: T;
   digest: string;
 }
+
 export interface CoverageUnit {
   unitId: string;
   unitKind: "hunk" | "binary" | "rename" | "deletion";
@@ -81,6 +86,7 @@ export interface CoverageUnit {
   reason: string;
   evidenceIds: string[];
 }
+
 export interface DimensionPlanItem {
   planItemId: string;
   coverageUnitId: string;
@@ -89,6 +95,7 @@ export interface DimensionPlanItem {
   applicability: "required" | "not_applicable";
   evidenceIds: string[];
 }
+
 export interface DimensionResult {
   planItemId: string;
   status: "checked" | "blocked" | "not_applicable";

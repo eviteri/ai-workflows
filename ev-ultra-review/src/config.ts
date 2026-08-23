@@ -10,6 +10,7 @@ const feedback = z
     maxInfrastructureRetriesPerCall: z.number().int().min(0).max(2).default(2)
   })
   .strict();
+
 export const configSchema = z
   .object({
     schemaVersion: z.literal(1).default(1),
@@ -42,14 +43,19 @@ export const configSchema = z
       .default({ titleKeyPattern: "\\b[A-Z][A-Z0-9]+-\\d+\\b" })
   })
   .strict();
+
 export type ReviewConfig = z.infer<typeof configSchema>;
 
 export const loadConfig = async (root: string): Promise<ReviewConfig> => {
   const file = path.join(root, ".ev-ultra-review", "config.json");
+
   try {
     return configSchema.parse(JSON.parse(await readFile(file, "utf8")));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return configSchema.parse({});
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return configSchema.parse({});
+    }
+
     throw error;
   }
 };
