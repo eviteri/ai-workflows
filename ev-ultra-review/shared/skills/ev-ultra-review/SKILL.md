@@ -22,8 +22,8 @@ Use this skill when the user asks for an EV review, an EV run audit, or help und
 From the `ev-ultra-review` package directory, build once with `npm run build`, then use:
 
 ```bash
-node bin/ev-ultra-review.mjs review --working-tree --harness <copilot|opencode>
-node bin/ev-ultra-review.mjs review --range <base...head> --harness <copilot|opencode>
+node bin/ev-ultra-review.mjs review --working-tree
+node bin/ev-ultra-review.mjs review --range <base...head>
 node bin/ev-ultra-review.mjs inspect <run-id>
 node bin/ev-ultra-review.mjs audit <run-id>
 node bin/ev-ultra-review.mjs resume <run-id>

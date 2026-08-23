@@ -7,9 +7,7 @@
     "ev-ultra-review": "bin/ev-ultra-review.mjs"
   },
   "exports": {
-    ".": "./dist/core.js",
-    "./copilot": "./dist/copilotHarness.js",
-    "./opencode": "./dist/opencodeHarness.js"
+    ".": "./dist/core.js"
   },
   "files": [
     "bin/ev-ultra-review.mjs",
@@ -37,8 +35,8 @@
     "eval": "vitest run src/review/policies/index.test.ts",
     "qualify": "vitest run src/domain/workflow.test.ts",
     "pack": "npm run build && npm pack --dry-run --cache .ev-ultra-review/npm-cache",
-    "smoke:copilot": "vitest run bin/ev-ultra-review.test.mjs -t Copilot",
-    "smoke:opencode": "vitest run bin/ev-ultra-review.test.mjs -t OpenCode",
+    "smoke:copilot": "npm run build && vitest run src/installers/copilot-installer.test.ts build/harness-packager.test.mjs",
+    "smoke:opencode": "npm run build && vitest run src/installers/opencode-installer.test.ts build/harness-packager.test.mjs",
     "validate": "npm run format:check && npm run typecheck && npm run lint && npm run test && npm run eval && npm run qualify && npm run build && npm run smoke:copilot && npm run smoke:opencode"
   },
   "devDependencies": {

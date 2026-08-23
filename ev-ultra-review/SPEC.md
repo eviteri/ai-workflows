@@ -6,9 +6,7 @@
 **Primary artifact:** reusable `ev-ultra-review` package with Copilot and OpenCode harnesses  
 **Implementation languages:** thin `.mjs` launch/install shims with TypeScript source, adapters, and tests
 
-## 0. Normative distribution clarification
-
-This section supersedes any older plugin-manager, embedded SDK runtime, project-local `.opencode`, or EV-owned Jira/Bitbucket credential language elsewhere in this draft.
+## 0. Distribution contract
 
 EV is installed alongside an engineer's existing GitHub Copilot CLI and/or OpenCode installation. It does not install, replace, wrap, or separately authenticate either harness. Its distribution contains:
 
@@ -60,7 +58,7 @@ The existing repository has useful Jira, Bitbucket, and review skills, but a hig
 1. Produce meaningful, actionable feedback grounded in the changed code and its repository context.
 2. Verify every published finding and clearly distinguish observed facts, inferences, and unavailable validation.
 3. Validate the change with the safest relevant repository checks without assuming a language or framework.
-4. Reuse qualified Jira/Bitbucket capabilities and engineer guidance under any skill name through package-owned typed adapters instead of duplicating domain guidance or trusting names as executable proof.
+4. Reuse Jira/Bitbucket capabilities already installed and authenticated in the active harness through digest-bound normalized host artifacts instead of duplicating connection logic or credentials.
 5. Prove that mandatory workflow stages were completed and prevent finalization when they were not.
 6. Support interruption, retry, and deterministic resume without losing the audit trail.
 7. Support explicit interactive publication and pre-authorized, non-interactive CLI publication without allowing models or untrusted PR content to authorize writes.
@@ -119,17 +117,13 @@ Engineers may already have Jira, Bitbucket, and code-review skills under differe
 | `tracker.jira.document.parse` | Convert Jira rich text into bounded goal, scope, acceptance criteria, and ambiguity artifacts |
 | `review.presentation`         | Optional local severity/presentation conventions that do not weaken EV evidence gates         |
 
-`config/skill-sources.json` contains a versioned array of discriminated `CapabilityBinding` values. A `GuidanceBinding` may point to any engineer skill name/path and records only reviewed topics/digest; an executable `CapabilityProviderManifest` separately records a stable provider ID, package-owned entrypoint, operation contracts, and permissions. A text skill can qualify guidance but cannot by itself prove pagination, error normalization, credential boundaries, or write behavior. Where an existing skill exposes a host-managed typed Jira/Bitbucket tool, the package-owned adapter may call that tool through its qualified host boundary; it does not load or execute arbitrary skill source.
+The active harness resolves skills and tools using its native discovery rules. EV never selects a capability by filename alone and never executes a discovered skill as package code. The `ev-reviewer` agent requests the required operation from the host, and the result crosses into EV only as a strict `HostArtifact` defined by `src/domain/host-artifact.ts`.
 
-Resolution order is: explicit manifest binding; uniquely matching declared capability metadata; then a package-owned core adapter when one exists. Name similarity alone is never sufficient. Ambiguous providers, missing required operations, digest drift, schema/version mismatch, or observed access outside the permission declaration fail `skills doctor` and preflight.
+A host artifact records the harness, capability name, invocation ID, capture time, operation, normalized payload, completeness markers, and a canonical payload digest. V1 accepts `scm.bitbucket.pr.read` PR snapshots and `tracker.jira.issue.read` Jira snapshots. Unknown fields—including credential material—are rejected. A missing completeness marker, schema mismatch, unsupported operation, or digest drift blocks acquisition.
 
-V1 executes only package-owned/reviewed adapter binaries pinned in the build manifest. Differently named engineer skills may contribute qualified guidance/configuration bindings but never executable code merely because their `SKILL.md` declares a capability. Third-party executable providers are post-v1 unless the operator separately trusts a pinned binary/signature and a qualified OS/container isolation provider; a Node child process or `vm` alone is not called a sandbox.
+Required capabilities are frozen in two plans with an ordered transaction. `bootstrap_planned` records only user-supplied source coordinates and trusted policy locator when applicable. The host supplies a complete Bitbucket PR snapshot, after which the core appends `jira_title_decided`. Only then does `run_planned` bind the decision digest and freeze the full capability/stage plan before Jira normalization or model work. A local-only run with no Jira key does not require host artifacts.
 
-Every executable provider passes typed contract fixtures against fake transports using synthetic credentials. The probe validates schemas, pagination/completeness markers, abort/deadline behavior, normalized errors, redirects, attempted origins/paths, operation permission, credential-required versus credential-free calls, and read/write separation; it is correctness evidence, not proof that malicious code is safe. At runtime a credential broker supplies an opaque provider/action/origin-scoped handle only for an operation whose contract requires it, and a core-mediated HTTP transport attaches the secret for the single allowed request. Pure Jira-document parsing and presentation operations receive no credential handle. Models, guidance, probes, adapter output, and run artifacts never receive raw credential values.
-
-Required capabilities are frozen in two plans with an ordered transaction. `bootstrap_planned` records only user-supplied source coordinates, trusted policy locator when applicable, and the qualified Bitbucket-read provider. The core then fetches PR identity/title/base/head once, normalizes/parses the title, and appends `jira_title_decided` with a `JiraTitleDecision` that contains no fetched Jira issue. Only then does `run_planned` bind the decision digest and freeze the full capability/stage plan before Jira fetch or model work: a Bitbucket PR requires `scm.bitbucket.pr.read`; publication additionally requires `scm.bitbucket.comment.write`; a title containing a Jira key requires both Jira capabilities. Stage 2 later produces `JiraTitleContext` from per-key fetch/parse results and may contain zero normalized issue artifacts when the first required key fails. A local-only run with no Jira key does not require Jira. Capability resolution, independently recorded provider/guidance digests, conformance result, typed operation schemas, executable entrypoint, and least-privilege operation set are ledger artifacts.
-
-The initial implementation must not add `ev-jira-*` or `ev-bitbucket-*` skills. Those would duplicate existing knowledge. Canonical EV skills live once in the shared package and are packaged into each harness by deterministic installers; engineers must not maintain divergent Copilot and OpenCode source copies. `SkillBundleResolver` supplies workers only bounded EV guidance and normalized adapter artifacts, never broad credential or write instructions from an engineer's skill. Missing or unqualified required capabilities fail closed.
+The package must not add `ev-jira-*` or `ev-bitbucket-*` skills. Those would duplicate existing host knowledge. Canonical EV skills live once in the shared package and are packaged into each harness by deterministic installers. `SkillBundleResolver` supplies workers only bounded EV guidance and accepted host artifacts, never credentials or broad connection instructions. Missing required capabilities fail closed.
 
 ## 7. User experience
 
@@ -155,8 +149,8 @@ This protocol detects ordinary concurrent edits; it is not an atomic filesystem 
 ### 7.2 Example commands
 
 ```bash
-node bin/ev-ultra-review.mjs review --working-tree --harness copilot
-node bin/ev-ultra-review.mjs review --range origin/main...HEAD --harness opencode
+node bin/ev-ultra-review.mjs review --working-tree
+node bin/ev-ultra-review.mjs review --range origin/main...HEAD
 node bin/ev-ultra-review.mjs review --bitbucket-pr workspace/repo#123
 node bin/ev-ultra-review.mjs review --range origin/main...HEAD --jira PROJ-456
 node bin/ev-ultra-review.mjs review --bitbucket-pr workspace/repo#123 --publish-mode automated --automation-policy /trusted/ev-review-policy.json
@@ -165,7 +159,6 @@ node bin/ev-ultra-review.mjs inspect <run-id>
 node bin/ev-ultra-review.mjs challenge <run-id> <finding-id>
 node bin/ev-ultra-review.mjs refresh-jira <run-id>
 node bin/ev-ultra-review.mjs publish <run-id>
-node bin/ev-ultra-review.mjs eval --suite all --harness both
 ```
 
 ### 7.3 Default behavior
@@ -183,15 +176,15 @@ node bin/ev-ultra-review.mjs eval --suite all --harness both
 flowchart LR
     U[Engineer] --> C[Copilot harness]
     U --> O[OpenCode harness]
-    C --> H[HarnessModelRunner]
-    O --> H
-    H --> D[Shared TypeScript orchestrator]
+    C --> A[Personal EV agents and skills]
+    O --> A
+    A --> D[Shared TypeScript CLI and orchestrator]
+    A --> HC[Existing host Jira and Bitbucket capabilities]
+    HC --> HA[Digest-bound HostArtifact]
+    HA --> D
     D --> F[Feedback controller]
-    F --> H
-    D --> S[Source and repository adapters]
-    S --> S1[Local Git]
-    S --> S2[Bitbucket]
-    S --> S3[Jira]
+    F --> A
+    D --> S[Local Git and deterministic normalizers]
     D --> V[Artifact and evidence validators]
     D --> R[RunStore]
     R --> R1[JSONL event ledger]
@@ -202,9 +195,9 @@ flowchart LR
     E --> X[Fixtures and fake model runner]
 ```
 
-Harness agents are conversational interfaces. They delegate execution to the same CLI/core and explain results, but they cannot write ledger state, mark stages complete, render the authorized payload, or override a gate. The shared core never imports Copilot or OpenCode types; each harness implements the same `HarnessModelRunner` boundary.
+Harness agents are conversational interfaces. They invoke the same CLI/core, request already-installed host capabilities, and explain results, but they cannot write ledger state, mark stages complete, render an authorized payload, or override a gate. The shared core imports no Copilot, OpenCode, Jira-client, or Bitbucket-client runtime.
 
-The core exports `ReviewService`, constructed with a `HarnessModelRunner` and other adapters. CLI and plugin composition roots choose and inject a harness; the core never switches on `--harness` or imports harness SDKs. An import-boundary test enforces this dependency direction.
+The core exports `ReviewService` and strict artifact schemas. The CLI is harness-neutral; there is no `--harness` execution branch. Host-specific differences exist only in installed agent metadata, commands, and supported personal paths.
 
 ## 9. Proposed file layout
 
@@ -220,7 +213,6 @@ ev-ultra-review/
 ├── config/
 │   ├── workflow-policy.json
 │   ├── finding-policy.json
-│   ├── skill-sources.json
 │   └── automation-policy.example.json
 ├── dist/manifest.json              # generated, never hand-maintained
 ├── src/
@@ -234,17 +226,13 @@ ev-ultra-review/
 │   ├── domain/
 │   │   ├── artifacts.ts
 │   │   ├── finding.ts
-│   │   ├── harness.ts
+│   │   ├── host-artifact.ts
 │   │   ├── review-run.ts
 │   │   └── workflow.ts
 │   ├── adapters/
 │   │   ├── change-source.ts
 │   │   ├── local-git.ts
-│   │   ├── bitbucket.ts
-│   │   ├── jira.ts
-│   │   ├── capability-provider.ts
-│   │   ├── command-runner.ts
-│   │   └── harness-model-runner.ts
+│   │   └── jira.ts
 │   ├── context/
 │   │   ├── repository-profiler.ts
 │   │   ├── context-collector.ts
@@ -289,73 +277,57 @@ ev-ultra-review/
 ├── shared/
 │   └── skills/
 │       ├── ev-codebase-context/SKILL.md
-│       └── ev-finding-verification/SKILL.md
+│       ├── ev-finding-verification/SKILL.md
+│       └── ev-ultra-review/SKILL.md
 ├── build/
 │   ├── harness-packager.mjs
 │   └── harness-packager.test.mjs
 ├── harnesses/
 │   ├── README.md
 │   ├── copilot/
-│   │   ├── src/*.ts
 │   │   ├── install.mjs
 │   │   └── package/
-│   │       ├── plugin.json
-│   │       ├── hooks.json
-│   │       ├── model-policy.json
-│   │       ├── agents/*.agent.md
-│   │       └── bin/hook.mjs
+│   │       └── agents/*.agent.md
 │   └── opencode/
-│       ├── src/*.ts
 │       ├── install.mjs
-│       └── package/.opencode/
+│       └── package/
 │           ├── agents/*.md
-│           ├── commands/ev-review.md
-│           ├── plugins/ev-review.ts
-│           └── ev-ultra-review/model-policy.json
+│           └── commands/ev-review.md
 └── README.md
 ```
 
-All executable business logic and tests must be TypeScript. Tests are colocated beside the source modules they validate and use matching `.test.ts` filenames. `.mjs` files are thin launch/install/hook shims that load compiled TypeScript and contain no review decisions. Generated JavaScript under `dist/` is build output and must not be hand-maintained.
+All executable business logic and tests must be TypeScript. Tests are colocated beside the source modules they validate and use matching `.test.ts` filenames. `.mjs` files are thin launch/install shims that load compiled TypeScript and contain no review decisions. Generated JavaScript under `dist/` is build output and must not be hand-maintained.
 
-The `shared/skills/` directory is the only committed canonical skill source. The tested build packager copies these EV skills into both generated native host packages under `dist/harnesses/`; source harness packages do not contain duplicate skills. Model workers receive a digest-checked bounded instruction artifact from `SkillBundleResolver` and keep direct skill tools denied. Existing Jira/Bitbucket skills are not copied wholesale. Packaging tests verify that both generated copies match the canonical bytes. Do not use symlinks because the package is intended to work across engineer machines and operating systems.
-
-Copilot targets the local Copilot CLI through its TypeScript SDK/plugin surface. The SDK is Public Preview, so the package pins an exact SDK/CLI pair, runs a compatibility smoke test before review execution, and blocks unsupported pairs. OpenCode uses a small local TypeScript plugin and SDK sessions. Cloud-only durable execution is out of scope because local run files must survive the harness session.
+The `shared/skills/` directory is the only committed canonical skill source. The tested build packager copies these EV skills into both generated personal host packages under `dist/harnesses/<harness>/home/`; source harness packages do not contain duplicate skills. Existing Jira/Bitbucket skills are not copied. Packaging tests verify that both generated copies match the canonical bytes. Do not use symlinks because the package must work across engineer machines and operating systems.
 
 ### 9.1 Build and distribution contract
 
 - Runtime support is pinned in `package.json` and CI to maintained Node LTS lines; the initial matrix is `^22.18.0 || ^24.0.0`. The package uses npm with a committed `package-lock.json` and an exact `packageManager` version.
 - Source is strict TypeScript, `type: module`, `module`/`moduleResolution: NodeNext`, and an ES2022 target. `tsc --noEmit` owns type checking; a pinned esbuild step produces deterministic ESM bundles. `.mjs` entrypoints contain import/argument/bootstrap logic only.
-- All non-host runtime dependencies are bundled. Copilot/OpenCode SDK imports remain explicit harness externals and are never imported by the core bundle. The OpenCode installed runtime has no `.opencode/package.json` dependency installation and must not rely on the source tree or its `node_modules`.
-- `dist/manifest.json` records source/lock/compiler/bundler/config digests, Node range, core/workflow/artifact schemas, every payload output path/digest, external host dependencies, and build timestamp excluded from reproducibility comparison. `payloadOutputDigests` explicitly excludes `dist/manifest.json` itself and any package/archive/install manifest that embeds its digest; those outer artifacts bind the completed build-manifest digest instead. Its versioned `entrypoints` map has required semantic keys `cli`, `core`, `copilotHarness`, `copilotInstaller`, `copilotHook`, `opencodeHarness`, and `opencodeInstaller`; each entry binds an exact package-relative payload path/digest plus allowed host externals. Thin shims resolve only those keys and reject missing, extra-required, digest-mismatched, or policy-incompatible entries. The package tarball and each harness install manifest bind this build-manifest digest, and smoke tests invoke every relevant semantic entry rather than guessing a bundle filename.
+- All runtime dependencies are bundled. There are no Copilot or OpenCode SDK runtime externals. Installed personal assets do not require a package manager or the source tree's `node_modules`.
+- `dist/manifest.json` records source/lock/compiler/bundler/config digests, Node range, every payload output path/digest, and build timestamp excluded from reproducibility comparison. Its versioned `entrypoints` map has exactly `cli`, `core`, `copilotInstaller`, and `opencodeInstaller`. Each entry binds an exact package-relative payload path/digest and has no host externals. The package tarball and each harness install manifest bind this build-manifest digest.
 - Required scripts are `typecheck`, `build`, `test`, `eval`, `qualify`, `pack`, `smoke:copilot`, and `smoke:opencode`. A clean checkout gate runs `npm ci`, typecheck/build/test, packs the artifact, installs it into a temporary directory without source `node_modules`, and executes both smoke paths. Same-source/lock/toolchain builds compare deterministic output digests.
 
 ### 9.2 OpenCode installation and ownership
 
-`harnesses/opencode/install.mjs` loads compiled TypeScript installer logic. It resolves the target from explicit `--target` or the Git root, bundles/copies the already-built shared runtime into `.opencode/ev-ultra-review/runtime/`, copies the selected model policy, and installs a tiny namespaced plugin loader that imports that relative runtime. It never invokes a package manager or relies on OpenCode to auto-install dependencies.
+`harnesses/opencode/install.mjs` loads compiled TypeScript installer logic. It resolves the target from explicit `--target` or `${XDG_CONFIG_HOME:-~/.config}/opencode`, then copies agents, canonical skills, and `commands/ev-review.md` from the generated `home/` package.
 
-The ownership manifest records installer/package version plus every installed relative path and digest. Install/upgrade touches only namespaced owned files, preserves unrelated `.opencode` content, and refuses a conflict or user-modified owned file without explicit approval. Reinstall is idempotent. Uninstall removes only owned files whose current digest still matches; modified files are reported and preserved. Agent/command/plugin names are checked for collisions, model policy is copied into the target, and installation instructs the engineer to restart OpenCode.
+The ownership manifest records installer/package version plus every installed relative path and digest. Install/upgrade touches only EV-owned files, preserves unrelated global OpenCode content, and refuses a conflict or user-modified owned file without explicit force. Reinstall is idempotent. Uninstall removes only owned files whose current digest still matches; modified files are reported and preserved.
 
-An installation smoke test copies the packed artifact into a clean temporary target with unrelated `.opencode` files, starts the installed plugin/runtime without the source tree or package manager, verifies the build/ownership manifests, then exercises reinstall, collision, user-modified ownership, upgrade, and uninstall outcomes.
+Installation tests use temporary OpenCode homes and exercise canonical skill bytes, reinstall, collision, user-modified ownership, and uninstall without touching a real user profile.
 
 ### 9.3 Copilot installation and ownership
 
-V1 has one explicit personal-plugin mode. `harnesses/copilot/install.mjs` validates the packed build/plugin manifests and delegates lifecycle operations to the official Copilot CLI local-plugin commands; it does not write `~/.copilot` internals. Install records the source package/build digest, exact CLI/SDK pair, plugin/component IDs, and the result of `copilot plugin list`; it rejects precedence/name collisions and runs a custom-tool-only smoke session. Update and uninstall use the Copilot plugin manager, then verify that the expected component set changed and unrelated plugins/configuration did not.
+`harnesses/copilot/install.mjs` loads compiled TypeScript installer logic and resolves the target from explicit `--target` or `~/.copilot`. It copies Copilot-formatted agents and canonical skills from the generated `home/` package. It does not call the Copilot plugin manager.
 
-Project-local `.github/agents`/skills are a separate future install mode, not an implicit side effect of personal install. If added, they must use the same path/digest ownership, conflict, user-modification, upgrade, and uninstall protocol as the OpenCode installer.
+Copilot uses the same path/digest ownership, conflict, user-modification, upgrade, and uninstall protocol as OpenCode. Project-local `.github/agents` or skills are a separate future scope and are never an implicit side effect of personal installation.
 
 ## 10. Core domain contracts
 
 The concrete types may evolve, but implementations must preserve these semantics.
 
 ```ts
-export type SemanticEntrypointKey =
-  | "cli"
-  | "core"
-  | "copilotHarness"
-  | "copilotInstaller"
-  | "copilotHook"
-  | "opencodeHarness"
-  | "opencodeInstaller"
+export type SemanticEntrypointKey = "cli" | "core" | "copilotInstaller" | "opencodeInstaller"
 
 export interface BuildEntrypoint {
   path: string
@@ -923,203 +895,23 @@ export interface AuthorizedPublication {
   replayTokenDigest: string
 }
 
-export type CapabilityId =
-  | "scm.bitbucket.pr.read"
-  | "scm.bitbucket.comment.write"
-  | "tracker.jira.issue.read"
-  | "tracker.jira.document.parse"
-  | "review.presentation"
+export type HostCapabilityId = "scm.bitbucket.pr.read" | "tracker.jira.issue.read"
 
-export interface GuidanceBinding {
-  kind: "guidance"
-  capabilityId: CapabilityId
-  sourceId: string
-  path: string
-  digest: string
-  guidanceSchemaVersion: string
-  allowedTopics: string[]
-  qualificationArtifactId: string
-}
-
-export interface CapabilityProviderManifest {
-  kind: "executable_provider"
-  providerId: string
-  capabilityId: CapabilityId
-  capabilityVersion: string
-  adapterProvider: {
-    entrypoint: string
-    digest: string
-    operationSchemas: Record<string, object>
-    declaredPermissions: string[]
-    adapterSchemaVersion: string
-    upstreamContract: {
-      service: string
-      basePath: string
-      mediaType?: string
-      fixtureDigest: string
-      qualifiedAt: string
-    }
+export interface HostArtifact<Payload> {
+  schemaVersion: 1
+  capabilityId: HostCapabilityId
+  operation: "pr.snapshot" | "issue.snapshot"
+  provenance: {
+    harness: "copilot" | "opencode"
+    capabilityName: string
+    invocationId: string
+    capturedAt: string
   }
-  conformanceArtifactId: string
-  allowedOperations: string[]
+  payload: Payload
+  payloadDigest: string
 }
-
-export type CapabilityBinding = GuidanceBinding | CapabilityProviderManifest
-
-export type AdapterError =
-  | {
-      kind: "unauthorized" | "forbidden" | "not_found"
-      retryable: false
-      message: string
-    }
-  | {
-      kind: "rate_limited"
-      retryable: true
-      retryAfterMs: number
-      message: string
-    }
-  | { kind: "transport" | "server"; retryable: boolean; message: string }
-  | {
-      kind: "contract_violation" | "redirect_rejected"
-      retryable: false
-      message: string
-    }
-
-export interface CredentialHandle {
-  id: string
-  providerId: string
-  expiresAt?: string
-}
-
-export interface Page<T> {
-  values: T[]
-  nextCursor?: string
-  complete: boolean
-  responseSchemaVersion: string
-}
-
-export interface ProviderAccessRecord {
-  operationId: string
-  attemptedOrigins: string[]
-  attemptedPaths: string[]
-  credentialHandleIds: string[]
-  startedAt: string
-  completedAt: string
-}
-
-export interface CapabilityCallBase<Permission extends string> {
-  providerId: string
-  capabilityId: CapabilityId
-  operationId: string
-  inputSchemaVersion: string
-  outputSchemaVersion: string
-  requiredPermission: Permission
-}
-
-export interface CapabilityInvocationMetadata<Permission extends string> {
-  deadlineMs: number
-  signal: AbortSignal
-  allowedOrigins: string[]
-  permission: Permission
-}
-
-export type CapabilityCall<Input, Output, Permission extends string = string> =
-  | (CapabilityCallBase<Permission> & {
-      credentialRequirement: "required"
-      invoke(
-        input: Input,
-        metadata: CapabilityInvocationMetadata<Permission> & {
-          credential: CredentialHandle
-        }
-      ): Promise<Output | AdapterError>
-    })
-  | (CapabilityCallBase<Permission> & {
-      credentialRequirement: "none"
-      invoke(
-        input: Input,
-        metadata: CapabilityInvocationMetadata<Permission> & {
-          credential?: never
-        }
-      ): Promise<Output | AdapterError>
-    })
 
 export type ModelRole = "coordinator" | "intent_reader" | "risk_analyzer" | "finding_verifier"
-
-export interface ModelBinding {
-  agentId: string
-  providerId: string
-  modelId: string
-  variant?: string
-  reasoningEffort?: string
-  optionsProfileDigest?: string
-  profileDigest: string
-}
-
-export interface BindingAttestation {
-  source: "host_runtime" | "session_configuration" | "response_metadata"
-  agentId: string
-  providerId: string
-  modelId: string
-  variant?: string
-  optionsProfileDigest?: string
-  sessionId: string
-  hostVersion: string
-  sdkVersion: string
-  protocolVersion: string
-  observedAt: string
-  observableFields: string[]
-  unobservableFields: string[]
-  digest: string
-}
-
-export interface ModelPreflight {
-  status: "passed" | "blocked"
-  bindingAttestations: BindingAttestation[]
-  harnessVersion: string
-  sdkProtocolVersion: string
-  policyDigest: string
-  errors: string[]
-}
-
-export interface ModelAttempt<T> {
-  id: string
-  output: T
-  requestedBinding: ModelBinding
-  requestedBindingDigest: string
-  orderedInputArtifactIds: [string, ...string[]]
-  contextSelectionManifestDigest: string
-  before: BindingAttestation
-  response?: BindingAttestation
-  after: BindingAttestation
-  actual: {
-    agentId: string
-    providerId: string
-    modelId: string
-    variant?: string
-    requestedOptionsProfileDigest?: string
-    responseObservedOptionsProfileDigest?: string
-    sessionId: string
-    messageId: string
-    observationAuthority: "session" | "response"
-  }
-}
-
-export interface HarnessModelRunner {
-  preflight(plan: {
-    requiredRoles: ModelRole[]
-    bindings: Partial<Record<ModelRole, ModelBinding>>
-  }): Promise<ModelPreflight>
-  invoke<T>(request: {
-    runId: string
-    stepId: string
-    attempt: number
-    role: ModelRole
-    binding: ModelBinding
-    inputArtifactIds: [string, ...string[]]
-    contextSelectionManifestDigest: string
-    jsonSchema: object
-  }): Promise<ModelAttempt<T>>
-}
 
 export interface FeedbackEnvelope {
   stepId: string
@@ -1731,7 +1523,7 @@ The `head_vs_base_failure` proof route requires a `ComparisonCheckResult`. The c
 - `PublicationGate.authorize(finalizedRun, authorityArtifact)` is the only constructor of the opaque `AuthorizedPublication`; `BitbucketPublisher.publish()` accepts only that branded value and revalidates its replay token. Model-callable tools cannot accept publication mode, policy path, destination override, approval, credentials, payload text, or an `AuthorizedPublication`.
 - Actions are canonically sorted by path, coordinate side/line/range, severity, stable finding fingerprint, and payload digest, and that order is bound into the intent. Each action follows `planned -> posting -> posted | adopted | unknown | blocked`. Immediately before dedup scan, POST, and durable local completion, the core asserts the publication lease/fencing token, replays gates, and rechecks policy expiry, destination, expected actor, head SHA, title/key digest, review revision, intent digest, coordinate, evidence, and output validation. Lease renewal loss or drift stops remaining actions and records a truthful partial/stale result plus remote IDs already created; it never continues on mixed revisions.
 - `publicationKey` is stable across fresh runs and excludes `runId` and prose wording: it hashes destination, PR ID, head SHA, action kind/placement, and stable finding fingerprint or clean/reply identity. The payload digest is bound and compared separately, so the same logical key with changed content blocks for explicit correction instead of creating a duplicate. Run ID remains audit metadata.
-- Public keys are not authentication. At publish time the credential broker resolves the approved `PublicationIdentity` for either mode and supplies its HMAC key handle; the core creates `SignedPublicationMarker` using HMAC-SHA-256 over the section-10.1 canonical destination/PR/head/revision/action/publicationKey/payload/identity tuple. The secret is never stored or exposed to a model/adapter. Verification is constant-time, supports key rotation by `markerKeyId`, and also requires the Bitbucket comment author's account UUID to match `PublicationIdentity.expectedActorUuid`; an automation policy additionally constrains that identity.
+- Public keys are not authentication. At publish time a trusted publication-secret provider resolves the approved `PublicationIdentity` and supplies its HMAC key handle; the core creates `SignedPublicationMarker` using HMAC-SHA-256 over the section-10.1 canonical destination/PR/head/revision/action/publicationKey/payload/identity tuple. The secret is never stored or exposed to a model or host artifact. Verification is constant-time, supports key rotation by `markerKeyId`, and also requires the Bitbucket comment author's account UUID to match `PublicationIdentity.expectedActorUuid`; an automation policy additionally constrains that identity.
 - Recovery paginates through all PR comments and verifies the signed marker exactly. Zero verified matches permits a POST; one match is adopted only when actor, destination/head/finding/placement/payload, and normalized visible body also match; multiple matches, invalid MAC, wrong actor, or same-key/different-body collisions block as spoof/tamper/inconsistency. Marker round-trip behavior is a Bitbucket adapter contract test, and the returned remote comment ID/raw-content digest are ledger artifacts.
 - A shared `PublicationLease` keyed by destination/PR/head is required before dedup scan or POST. The provider implements acquire, renew, `isHeld`, release, expiry, owner identity, and monotonically fenced ownership. It must be atomic across machines/processes through a conformance-tested external provider; a per-run file lock is insufficient. A CI concurrency group is accepted only when an attestation adapter proves the exact repository/key/job exclusivity and ownership interval. Automated preflight fails when serialization cannot be established. The lease is renewed before its safety margin and held through remote adoption/POST and durable completion recording.
 - Bitbucket exposes individual comment writes rather than an EV-controlled batch transaction, so the system promises duplicate suppression and reconciliation—not production exactly-once delivery. The core durably appends `publication_action_started`/`posting` before transmission. A timeout/connection loss after transmission records `unknown`; a process death leaving durable `posting` is converted to recovery-required `unknown` on replay. Before any retry the core reacquires/asserts the lease and paginates signed markers; it adopts exactly one actor/body/payload match or blocks, and never re-POSTs first. `publication_completed` requires every action on the unchanged intent to be `posted` or `adopted`; otherwise the result is `partial`, `stale`, or `failed` with action states and known remote IDs.
@@ -1755,72 +1547,26 @@ Policy authorization is not a workflow shortcut. Automated mode waits for a full
 
 Automated `resume` never falls back to interactive mode. It persists only the trusted policy locator/trust metadata and lease-provider ID, never credentials; resume re-resolves the same trust anchor, requires the current policy digest/expiry to authorize the unchanged intent, reacquires the shared lease, adopts prior actions, and continues the canonical order. Policy expiry or trust drift between actions stops remaining writes and records partial failure.
 
-## 17. Harness, agent, and model contract
+## 17. Harness and agent contract
 
-Both harnesses expose the same roles and artifact schemas. Harness-specific prompts stay small: resolve user intent, invoke the guarded core tools, surface blockers honestly, present the canonical review/evidence packet, and refuse gate bypasses or unsupported external actions. Interactive sessions request confirmation; automated sessions surface the pre-authorized policy result without prompting.
+Both harnesses expose the same semantic roles and consume the same EV skills and host-artifact schemas. Harness-specific prompts stay small: resolve user intent, load the EV skill, request already-installed host capabilities when needed, invoke the deterministic CLI, surface blockers honestly, and present canonical output.
 
-No agent may reproduce the state machine as a prose checklist, directly construct the final PR payload, write the run store, interpret a missing artifact as success, or publish to Bitbucket itself.
+No agent may reproduce the state machine as a prose checklist, construct a final PR payload, write the run store, interpret a missing artifact as success, or publish to Bitbucket itself.
 
-### 17.1 Model roles
+### 17.1 Agent roles
 
-| Role                                     | Work                                                                                           | Required model capability                                            | Model-free alternative                                              |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `coordinator`                            | User-facing `ev-reviewer` agent; resolves scope and invokes core tools                         | Reliable tool calling and moderate reasoning                         | None for conversational UX; core remains callable directly from CLI |
-| `intent_reader`                          | Extracts Jira/PR goal, acceptance criteria, and ambiguity into a schema                        | Fast, low-cost, reliable structured extraction                       | Deterministic extraction when no external intent exists             |
-| `risk_analyzer`                          | Proposes falsifiable findings from bounded diff/context and applicable review-policy artifacts | Strongest available code reasoning and adequate context; high effort | Fake deterministic runner in evals only                             |
-| `finding_verifier`                       | Isolated adversarial disproof, impact, severity, and blocker recommendation                    | Strongest available independent reasoning; high effort               | No fallback for blocker eligibility                                 |
-| Context collection                       | Git/text/symbol/config/test retrieval                                                          | No model; deterministic TypeScript                                   | Required                                                            |
-| Check runner                             | Executes approved commands                                                                     | No model; deterministic TypeScript                                   | Required                                                            |
-| Reducer, validators, renderer, publisher | State, truth, formatting, external action                                                      | No model; deterministic TypeScript                                   | Required                                                            |
+| Role                  | Work                                                                           | Tool boundary                                                                            |
+| --------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `ev-reviewer`         | User-facing coordinator that invokes the EV CLI and existing host capabilities | May use host skills and approved shell execution; cannot mutate EV ledger files directly |
+| `ev-intent-reader`    | Extracts bounded intent from an accepted Jira/PR artifact                      | No write or shell access                                                                 |
+| `ev-risk-analyzer`    | Proposes falsifiable findings from committed bounded evidence                  | No write access; missing context becomes an evidence request                             |
+| `ev-finding-verifier` | Independently attempts to disprove a proposed finding                          | No write access; cannot authorize publication                                            |
 
-Analyzer and verifier invocations use isolated sessions. Analyzer work is sharded by bounded `(coverage unit, review dimension)` plan items, with deterministic candidate/root-cause merge and deduplication; this prevents one broad context window from becoming a skip/slop boundary. Each verifier invocation is isolated per candidate/root cause and receives only the claim plus recorded evidence—not analyzer hidden reasoning. A different model family/provider is preferred for the verifier when an eval-qualified option is available, but heterogeneous model agreement never replaces direct evidence.
+Analyzer and verifier work uses isolated host agent contexts when the harness supports them. Model/provider selection belongs to the engineer's existing harness configuration; EV does not pin or install a host SDK model profile. Agent output remains untrusted until the core validates its schema and recorded evidence.
 
-Do not create a standing agent per language/framework. The deterministic policy resolver supplies the same strongest code-reasoning analyzer with only the applicable frontend/Java/API/mobile/data/dependency artifacts, while the independent verifier receives the candidate-specific evidence and disproof task. A new specialist role is added only when fixture evals demonstrate a material precision/recall improvement, and it must receive an explicit qualified model binding and least-privilege contract.
+Copilot agents use `*.agent.md` and Copilot-supported frontmatter. OpenCode agents use `*.md` with OpenCode-supported mode and permission frontmatter. Host-specific metadata may differ, while role descriptions, restrictions, EV skill bytes, and accepted artifacts remain semantically aligned.
 
-Required model roles are materialized in the run plan. The coordinator is audited only for harness-driven conversational runs, and `intent_reader` is omitted when there is no Jira/PR intent requiring model extraction. Preflight validates exactly the planned bindings rather than requiring unused roles.
-
-Every invocation records the requested binding plus before/response/after observations with host, SDK, and protocol versions. The adapter may call a field `actual` only when the host exposes it authoritatively. Provider/model drift blocks immediately; unobservable effort/options remain requested/resolved configuration provenance backed by live qualification, never falsely claimed response metadata.
-
-### 17.2 Copilot model policy
-
-The initial Copilot CLI qualification profile is:
-
-| Role               | Preferred model    | Reasoning effort | Fallback policy                                         |
-| ------------------ | ------------------ | ---------------: | ------------------------------------------------------- |
-| `coordinator`      | `gpt-5.4`          |         `medium` | Evaluated general-purpose coordinator only              |
-| `intent_reader`    | `claude-haiku-4.5` |            `low` | Evaluated fast structured-output model                  |
-| `risk_analyzer`    | `gpt-5.3-codex`    |           `high` | No silent fallback; evaluated code-reasoning model only |
-| `finding_verifier` | `gpt-5.4`          |           `high` | No fallback for blocker decisions                       |
-
-These are runtime IDs currently documented by the Copilot CLI, not broader product display names. This is a versioned starting profile, not an eternal model claim. `harnesses/copilot/package/model-policy.json` records preferred/allowed runtime IDs, requested effort, strictness, qualification date/expiry, known retirement date, SDK/CLI versions, prompt/policy digests, and live eval-baseline digest. Preflight rejects a model whose retirement falls inside the configured qualification horizon. Newer candidates such as GPT-5.6 variants are not defaults until the CLI exposes their exact runtime IDs to the authenticated account and the project live qualification suite passes them.
-
-Strict runs must not use Copilot `Auto`. Each strict analyzer/verifier invocation runs in a separately created SDK session whose role model and effort are set at session creation; the adapter checks the active session model before prompting. It does not rely on auto-delegation or agent-frontmatter overrides, because Copilot may inherit/fall back instead of failing. Preflight also verifies that the selected model advertises the requested reasoning-effort capability. A model or effort mismatch blocks the role.
-
-For Copilot, the adapter captures the session's current model immediately before and after the response. If the SDK cannot attest response-level variant/effort, the ledger records those fields as unobservable and validates them through pinned configuration plus live qualification; it does not fabricate response metadata.
-
-Copilot agent definitions always include explicit least-privilege tools because omitting `tools` enables all available tools and unknown tool names may be ignored:
-
-| Copilot session  | Allowed tools                                                                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Coordinator      | Application-owned `ev_review_start`, `ev_review_inspect`, `ev_review_preview`, and human-authorized `ev_review_challenge` only |
-| Intent reader    | None; bounded artifacts and output schema are supplied by TypeScript                                                           |
-| Risk analyzer    | None; additional context requires a typed `EvidenceRequest`                                                                    |
-| Finding verifier | None; additional context requires a typed `EvidenceRequest`                                                                    |
-| Publication      | No model session; the deterministic gate accepts interactive approval or trusted automation-policy authority                   |
-
-The configured SDK `preToolUse` handler explicitly denies every tool not in the session allowlist; this is application behavior, not an SDK default. Permission handling never enables approve-all, and strict runs require `permissions.disableBypassPermissionsMode: "disable"`. Preflight rejects `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls`, `--allow-all`, `--yolo`, `COPILOT_ALLOW_ALL=true`, or persisted grants that broaden the custom-tool-only session. Hooks may prevent model writes to `.ev-ultra-review/**` and check coordinator terminal state, but disabled/timed-out hooks cannot widen core tool schemas or drive worker retries/workflow truth. `ev_review_start` accepts no publication mode, policy path, approval, destination override, credential, or payload field. Copilot SDK types do not enter the shared core.
-
-### 17.3 OpenCode model policy
-
-OpenCode model IDs use `provider/model-id`, and subagents otherwise inherit the primary model. Therefore every role has an explicit `providerId`, `modelId`, and validated provider-specific variant/options digest in `harnesses/opencode/package/.opencode/ev-ultra-review/model-policy.json`. Interactive installation may help select a checked, eval-qualified profile after inspecting configured providers; automated mode requires `--model-profile <name-or-digest>` or a preinstalled pinned default and never heuristically selects among available providers/models.
-
-The preferred capability mapping mirrors Copilot: a balanced tool-calling coordinator, a fast intent reader, the strongest available code-reasoning model for analysis, and an isolated strongest reasoning model for verification. Provider-specific checked profiles contain concrete IDs and variants; the shared spec does not pretend one OpenCode model ID is portable across providers.
-
-OpenCode preflight uses provider and agent discovery to confirm every binding. An unavailable model/variant or actual binding mismatch blocks the role instead of inheriting or silently downgrading. The pinned profile contains concrete agent/provider/model/variant/options, qualification baseline/date/expiry, prompt/policy digests, and harness version. Each attempt records provider, model, variant, resolved options-profile digest, model-policy digest, and harness version. Reasoning effort is recorded as requested/resolved configuration provenance unless the provider SDK exposes authoritative response metadata; qualification evals establish the capability rather than asserting unobservable response fields.
-
-The OpenCode primary agent defaults to deny and has the same four coordinator tools as Copilot: `ev_review_start`, `ev_review_inspect`, `ev_review_preview`, and human-authorized `ev_review_challenge`. Those schemas exclude automation policy/publication fields. It has no direct Bitbucket publication tool. In automated non-conversational CLI mode no coordinator role is created; the non-model application composition root loads trusted policy and may call `PublicationGate.authorize()`/publisher only after finalization. Worker subagents are hidden, default-deny, and have no shell/edit/web/task/skill permission. If a worker needs more evidence, it returns a typed `EvidenceRequest` for the core to fulfill under repository policy. Plugin tools validate `context.agent`/session identity because tools are globally registered and `ask` permissions may be auto-approved; permissions are defense in depth, not publication authority. When the OpenCode response exposes provider/model/variant, those response-observed values must match the pinned profile.
-
-Generated agent frontmatter includes `description`, `mode`, explicit model, validated variant/options, bounded `steps`, and ordered permissions beginning with `"*": deny`; workers set `mode: subagent` and `hidden: true`. `commands/ev-review.md` fixes `agent: ev-reviewer` and cannot override the model, preventing execution under the currently selected Build agent. Install and eval tests verify the resolved frontmatter and plugin caller checks.
+The agent installation/eval suite verifies role parity, canonical skill bytes, safe ownership behavior, and prohibition of direct ledger/publication authority. It does not claim a model ran merely because a personal asset was installed.
 
 ## 18. New EV skills
 
@@ -2072,15 +1818,15 @@ Precision is more important than raw comment count. Accepted baselines live unde
 └── qualification-manifest.json
 ```
 
-The eval CLI is `ev-ultra-review qualify --harness <copilot|opencode> --profile <name-or-digest> [--live]`. Deterministic qualification runs in CI on every change to bound code/contracts/fixtures; live qualification is owner-triggered before release and on expiry, model/profile/harness/prompt/policy/oracle changes, then at least every 30 days while that binding is production-allowed. The CLI exits nonzero on threshold failure, infrastructure failure, unresolved adjudication, unexecuted required scenarios, corrupt results, or missing independent signoff. An unexecuted scenario is not a pass.
+The deterministic entry points are `npm run eval` and `npm run qualify`. They run in CI on every change to agent contracts, skills, artifacts, policies, normalizers, or fixtures and exit nonzero on any failed or unexecuted required scenario. An unexecuted scenario is not a pass.
 
-Live qualification runs separately from deterministic CI, covers every production-allowed binding, and expires when model/provider/variant/options, harness, prompt, policy-pack, oracle, scoring, normalizer, or fixture-baseline digests change or the qualification horizon elapses. It records the exact binding observations the harness/provider truly exposes; unavailable response-level effort/variant metadata is marked unobservable and is never invented.
+Live host qualification is an optional release check owned by the operator because model and provider selection belongs to the existing harness. EV records only observations the host exposes and never invents response-level model or effort metadata.
 
 ### 20.7 Harness-resilience evals
 
-Copilot cases include required model unavailable/retiring within the qualification horizon, organization policy restriction, parent session set to `Auto`, actual-model mismatch, missing/ignored tool name, `--allow-all*`, `--yolo`, `COPILOT_ALLOW_ALL=true`, persisted broad grants, hooks disabled/timed out, publication fields injected into `ev_review_start`, worker ledger-write attempt, and correction continuation exhaustion.
+Copilot cases include invalid agent frontmatter, unavailable required host capability, hostile host artifact, worker ledger-write attempt, modified-owned-file upgrade, collision, uninstall preservation, and correction continuation exhaustion.
 
-OpenCode cases include implicit primary-model inheritance, invalid or response-mismatched provider/model/variant, forbidden worker tool attempt, plugin tool permission bypass, invocation from Build, automated CLI execution without a user prompt, forged/replayed approval or automation policy, structured-output retry exhaustion, install/reinstall/upgrade/conflict/uninstall ownership, and worker attempts to claim a later stage.
+OpenCode cases include invalid agent permissions, unavailable required host capability, hostile host artifact, invocation from an unintended agent, structured-output retry exhaustion, install/reinstall/upgrade/conflict/uninstall ownership, and worker attempts to claim a later stage.
 
 Shared cases include identical invalid output repeated after feedback, evidence-request and attempt-epoch exhaustion, analyzer/verifier agreement without direct proof, direct model publication attempt, missing/expired/head-sourced/symlink-escaped/unpinned/unprotected-base/out-of-destination automation policy, concurrent publication without a shared lease, forged/plaintext/invalid-MAC/wrong-actor/retired-key markers, active-key rotation, complete comment pagination, crash or unknown response after each remote inline comment acceptance before local completion, same-key/different-body collision, blocked coordinate with zero initial writes and no summary fallback, head/title/scope change after verification or between posts, policy expiry/lease loss between posts, automated resume, corrective reply recovery, and challenge-driven confirmation/withdrawal.
 
@@ -2090,9 +1836,9 @@ Context-order cases prove every model-cited evidence artifact has a committed lo
 
 Configuration cases include zero/negative/fractional/unsafe/oversized feedback values, derived-work overflow, and attempts to re-include `.ev-ultra-review/**` in scope. Jira cases include ADF nesting/marks/task lists/duplicate text/field ordering/Unicode, stable pointers and IDs, malformed/ambiguous content, multi-key run-wide conflict, and authoritative refresh invalidation.
 
-Skill-bundle cases include differently named guidance sources that satisfy the same capability, familiar names with missing operations, ambiguous duplicate providers, missing/drifted sources, over-broad write/credential guidance, attempts to register third-party executable adapters in v1, canonical-to-packaged EV drift, and confirmation that workers receive only the bounded resolved artifact while direct skill tools remain denied.
+Skill-bundle cases include differently named host capabilities, familiar names with incomplete results, missing or digest-drifted host artifacts, credential-shaped extra fields, canonical-to-packaged EV drift, and confirmation that workers receive only bounded accepted artifacts.
 
-Architecture fitness tests reject imports from `harnesses/**`, provider SDKs, Jira/Bitbucket clients, or skill loaders into `core/**`; reject gate-state construction or publication authority outside their owning modules; and require adapters to satisfy the package-owned capability contract. Install qualification builds/packs from a clean checkout and executes a real smoke review without the source tree or runtime package installation. OpenCode's temporary-project fixture exercises path/digest ownership, unrelated/user-modified files, reinstall, collision, upgrade, and manifest-safe uninstall. Copilot's temporary-home fixture uses the official plugin manager and exercises component-ID inventory, precedence/name collision, reinstall/update/uninstall, and before/after proof that unrelated plugins/configuration remain unchanged; it never assumes ownership of the manager's internal files.
+Architecture fitness tests reject imports from host SDKs and Jira/Bitbucket clients into the core, reject gate-state construction or publication authority outside owning modules, and require strict host-artifact validation. Install qualification builds/packs from a clean checkout and installs into temporary Copilot and OpenCode homes. Both fixtures exercise path/digest ownership, unrelated and user-modified files, reinstall, collision, upgrade, and manifest-safe uninstall.
 
 ## 21. Observability and auditability
 
@@ -2264,12 +2010,12 @@ The implementation is complete when all of the following are true:
 13. A clean, fully covered fixture produces no fabricated defect comments or blockers and may produce only the configured simple clean-review comment.
 14. The CLI never installs dependencies or executes commands sourced from untrusted external text.
 15. Publication cannot occur without a trusted `PublicationIdentity` plus either a user-originated typed one-time approval or a valid `TrustedAutomationPolicy`, matching latest revision/intent/payload/identity digests, complete event replay, fresh head/title check, shared publication lease, valid inline coordinates for every inline action, and zero unresolved challenges in the payload.
-16. Model-role preflight and post-attempt metadata detect unavailable, inherited, variant/effort-unsupported, or mismatched strict models and block instead of silently falling back.
-17. The same fake model/evidence inputs produce semantically equivalent canonical results through Copilot and OpenCode.
+16. Host-artifact validation detects unavailable, incomplete, schema-invalid, credential-bearing, or digest-mismatched capability results and blocks instead of silently falling back.
+17. Both generated harness packages contain semantically equivalent agent roles and byte-identical canonical EV skills.
 18. Invalid model artifacts receive same-stage feedback, cannot advance state, and block after the retry budget.
 19. User pushback preserves finalized revision history, invalidates verification/blocker/downstream artifacts, reruns disproof, and yields a newly finalized revision/evidence packet before any response.
 20. All unit, contract, cross-harness, integration, behavioral, fault-injection, and publication-safety suites pass section 20 thresholds.
-21. Canonical `ev-*` skills pass structural validation/forward tests and do not duplicate Jira, Bitbucket, or review-presentation skills; differently named external skills resolve by qualified capability and least privilege.
+21. Canonical `ev-*` skills pass structural validation/forward tests and do not duplicate Jira, Bitbucket, or review-presentation skills; differently named host capabilities are accepted only through the normalized artifact contract.
 22. Logs, artifacts, eval snapshots, and file events contain no test secrets or injected sentinel secrets.
 23. A stale worker cannot append after lease fencing changes, and identical-input resume cannot reset exhausted feedback budgets.
 24. A crash or uncertain response after Bitbucket acceptance enters recovery, verifies signed markers/actor/payload, adopts an exact match, and suppresses duplicate retries; production does not claim remote exactly-once delivery.
@@ -2278,9 +2024,9 @@ The implementation is complete when all of the following are true:
 27. A top-level `Looks good to me — no problems found.` comment is possible only for a fresh, fully covered, unblocked, zero-finding review with no open question/material unresolved concern and no unresolved challenge.
 28. Every acceptance criterion from every title-derived Jira issue has an evidence-backed terminal disposition; omitting one blocks finalization.
 29. Same-head PR-title/key drift invalidates Jira/downstream artifacts and prevents any later write until re-review.
-30. Text guidance and executable adapter providers are distinct; differently named skills resolve as guidance by capability, while every executable provider is package-owned/pinned for v1 and passes the same typed capability/permission contract suite.
+30. Differently named host skills may supply required capabilities, while EV accepts only complete, provenance-bearing, digest-valid `HostArtifact` values and never owns Jira/Bitbucket credentials.
 31. Interactive and automated publication reconstruct authority and trusted publication identity from ledger/runtime truth, use HMAC-authenticated markers plus expected actor, stable cross-run logical keys, a shared publication lease, whole-batch coordinate preflight, and per-action fresh state/output checks.
-32. Clean-checkout build/pack and temporary install smoke tests prove both harness artifacts run without the source tree or runtime dependency installation and achieve equivalent collision/update/uninstall preservation outcomes through harness-appropriate mechanisms: file/digest ownership for OpenCode and official plugin component inventory for Copilot.
+32. Clean-checkout build/pack and temporary-home installation tests prove both harness packages install canonical assets without host SDK dependencies and achieve equivalent collision/update/uninstall preservation through file/digest ownership.
 33. Every digest uses the canonical protocol, every executed check uses an approved canonical argv request in a qualified sandbox, and working-tree analysis reads only an accepted immutable snapshot artifact.
 34. Jira normalization preserves ADF source pointers and core-computed criterion digests; ambiguous source text can be resolved only by authoritative Jira refresh, never a model/operator override.
 35. Every applicable required metric ID is emitted exactly once from its authoritative ledger event, contains only schema-allowlisted low-cardinality dimensions, and passes ledger reconciliation and secret scanning.
@@ -2306,13 +2052,13 @@ The 35 criteria above are the GA bar, not a requirement to build every subsystem
 
 ### Phase 2 — Full read-only workflow and first harness
 
-- Add the two-phase PR bootstrap, full eight-stage reducer, feedback budgets, blocker proofs, Jira/Bitbucket read adapters, exhaustive baseline coverage, context requirements, targeted safe checks, and first production harness.
+- Add the two-phase PR bootstrap, full eight-stage reducer, feedback budgets, blocker proofs, host-artifact acquisition, exhaustive baseline coverage, context requirements, targeted safe checks, and first production harness package.
 - Add hash-chain replay, durable locking/checkpoint protocol, resume/inspect/audit, and fault tests before claiming resumability.
 - Dogfood on baseline and guarded-control fixtures with no external writes.
 
 ### Phase 3 — Cross-harness and domain qualification
 
-- Add the second `HarnessModelRunner`, exact identity attestations, symmetric installers, parity normalization, and both harness smoke suites.
+- Add the second personal harness package, symmetric installers, parity normalization, and both harness installation suites.
 - Qualify specialized policy packs incrementally behind the same interface; baseline plus one pack proves extension mechanics before all requested packs reach M3/M5.
 - Add challenge/reconsideration, Jira refresh, full fixture-oracle/scoring governance, and live-model qualification runner.
 
@@ -2353,22 +2099,16 @@ Harness behavior, model availability, standards, and security guidance change. B
 ### GitHub Copilot
 
 - [Custom agents configuration](https://docs.github.com/en/copilot/reference/custom-agents-configuration)
+- [Creating custom agents for Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli)
+- [Adding agent skills for Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills)
 - [Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
-- [Copilot hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference)
 - [Supported AI models](https://docs.github.com/en/copilot/reference/ai-models/supported-models)
-- [Copilot SDK custom agents](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/custom-agents)
-- [Copilot SDK pre-tool-use hooks](https://docs.github.com/en/copilot/how-tos/copilot-sdk/hooks/pre-tool-use)
-- [Copilot SDK compatibility](https://docs.github.com/en/copilot/how-tos/copilot-sdk/troubleshooting/compatibility)
-- [Official Copilot SDK repository](https://github.com/github/copilot-sdk)
 
 ### OpenCode
 
 - [Agents](https://opencode.ai/docs/agents/)
 - [Models](https://opencode.ai/docs/models/)
-- [SDK and structured output](https://opencode.ai/docs/sdk/)
 - [Permissions](https://opencode.ai/docs/permissions/)
-- [Plugins](https://opencode.ai/docs/plugins/)
-- [Custom tools](https://opencode.ai/docs/custom-tools/)
 - [Skills](https://opencode.ai/docs/skills/)
 - [Configuration](https://opencode.ai/docs/config/)
 

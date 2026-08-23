@@ -7,6 +7,7 @@ import { loadConfig } from "../config.js"
 import type { NewRunEvent } from "../domain/events.js"
 import { STAGES, type StageId } from "../domain/workflow.js"
 import { JsonlRunStore } from "../persistence/jsonl-run-store.js"
+import { OperationalLogger } from "../logging/operational-logger.js"
 import { canonicalDigest } from "../security/canonical-digest.js"
 import { profileRepository } from "../context/repository-profiler.js"
 import { planCoverage } from "../review/coverage.js"
@@ -32,16 +33,29 @@ export class ReviewService {
     const runId = options.runId ?? randomUUID()
     const config = await loadConfig(this.repositoryRoot)
     const fencingToken = randomUUID()
+    const logger = new OperationalLogger(this.store.runDir(runId))
+
     const append = async (
       input: Omit<NewRunEvent, "runId" | "reviewRevision" | "attemptEpoch" | "fencingToken">
-    ) =>
-      this.store.append(runId, {
+    ) => {
+      const event = await this.store.append(runId, {
         ...input,
         runId,
         reviewRevision: 1,
         attemptEpoch: 1,
         fencingToken
       })
+
+      await logger.log({
+        level: event.type === "step_failed" || event.type === "step_blocked" ? "warn" : "info",
+        code: event.type,
+        message: `Recorded ${event.type} for ${event.stepId}.`,
+        sequence: event.sequence
+      })
+
+      return event
+    }
+
     const bootstrap = await this.store.putArtifact(runId, "bootstrap-plan", {
       source,
       jiraKeys: options.jiraKeys ?? []

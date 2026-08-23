@@ -50,7 +50,7 @@ const stringFlag = (parsed: Parsed, name: string): string | undefined => {
 const usage = (): string => `ev-ultra-review 0.5.0
 
 Usage:
-  ev-ultra-review review --working-tree [--harness copilot|opencode]
+  ev-ultra-review review --working-tree
   ev-ultra-review review --range <base...head> [--jira KEY]
   ev-ultra-review review --branch <branch> --target <ref>
   ev-ultra-review review --bitbucket-pr <workspace/repo#id>
@@ -60,8 +60,6 @@ Usage:
   ev-ultra-review challenge <run-id> <finding-id> --statement <text>
   ev-ultra-review refresh-jira <run-id>
   ev-ultra-review publish <run-id>
-  ev-ultra-review eval --suite all --harness both
-  ev-ultra-review qualify --harness <name> --profile <digest> [--live]
 `
 
 export const main = async (argv: string[], cwd = process.cwd()): Promise<void> => {
@@ -211,7 +209,7 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
 
   if (parsed.command === "refresh-jira") {
     throw new Error(
-      "Jira refresh requires the qualified Jira read/ADF provider recorded by the run; no provider is configured."
+      "Jira refresh requires a complete digest-valid Jira host artifact recorded by the run."
     )
   }
 
@@ -223,21 +221,8 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     }
 
     throw new Error(
-      "Publication requires a trusted PublicationIdentity, explicit approval/policy, shared fencing lease, and qualified Bitbucket write provider; none may be inferred from CLI environment alone."
+      "Publication requires a trusted PublicationIdentity, explicit approval/policy, shared fencing lease, and an available host Bitbucket write capability; none may be inferred from CLI environment alone."
     )
-  }
-
-  if (parsed.command === "eval" || parsed.command === "qualify") {
-    const suite =
-      parsed.command === "eval"
-        ? "npm run eval"
-        : parsed.flags.has("live")
-          ? "live qualification requires configured harness credentials and independent signoff"
-          : "npm run qualify"
-
-    process.stdout.write(`${suite}\n`)
-
-    return
   }
 
   if (parsed.command === "show-review") {

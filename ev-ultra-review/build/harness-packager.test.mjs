@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
@@ -26,6 +26,8 @@ describe("harness package staging", () => {
       await expect(
         readFile(path.join(copilotPackage, "agents", "ev-reviewer.agent.md"), "utf8")
       ).resolves.toContain("name: ev-reviewer")
+      expect(await readdir(copilotPackage)).toEqual(["agents", "skills"])
+      expect(await readdir(openCodePackage)).toEqual(["agents", "commands", "skills"])
     } finally {
       await rm(outputRoot, { recursive: true, force: true })
     }

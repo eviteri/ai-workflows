@@ -11,9 +11,7 @@ await mkdir(outdir, { recursive: true })
 const entryPoints = {
   cli: "src/cli.ts",
   core: "src/index.ts",
-  copilotHarness: "harnesses/copilot/src/copilot-harness.ts",
   copilotInstaller: "src/installers/copilot-installer.ts",
-  opencodeHarness: "harnesses/opencode/src/opencode-harness.ts",
   opencodeInstaller: "src/installers/opencode-installer.ts"
 }
 
@@ -25,7 +23,6 @@ await build({
   format: "esm",
   target: "node22",
   sourcemap: true,
-  external: ["@github/copilot-sdk", "@opencode-ai/sdk"],
   logLevel: "info"
 })
 
@@ -71,25 +68,14 @@ const semanticEntries = Object.fromEntries(
       {
         path: output,
         digest: payloadOutputDigests[output],
-        allowedHostExternals: key.startsWith("copilot")
-          ? ["@github/copilot-sdk"]
-          : key.startsWith("opencode")
-            ? ["@opencode-ai/sdk"]
-            : []
+        allowedHostExternals: []
       }
     ]
   })
 )
 const sourceFiles = []
 
-for (const root of [
-  "src",
-  "harnesses/copilot/src",
-  "harnesses/opencode/src",
-  "harnesses/copilot/package",
-  "harnesses/opencode/package",
-  "shared"
-]) {
+for (const root of ["src", "harnesses/copilot/package", "harnesses/opencode/package", "shared"]) {
   for (const entry of await readdir(root, { recursive: true })) {
     if (/\.(?:json|md|mjs|ts)$/u.test(entry) && !entry.includes(".test.")) {
       sourceFiles.push(path.join(root, entry))

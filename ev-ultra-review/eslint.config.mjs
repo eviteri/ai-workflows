@@ -15,7 +15,7 @@ const paddingLineBetweenStatements = [
 
 export default tseslint.config(
   {
-    ignores: ["dist/**", "node_modules/**", ".ev-ultra-review/**", "harnesses/opencode/package/**"]
+    ignores: ["dist/**", "node_modules/**", ".ev-ultra-review/**"]
   },
   eslint.configs.recommended,
   {

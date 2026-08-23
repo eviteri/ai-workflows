@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
@@ -25,7 +25,15 @@ describe("local review", () => {
     const result = await service.reviewLocal({ kind: "working_tree" })
 
     expect(result.findings).toHaveLength(1)
+    const events = await service.store.events(result.runId)
+    const logs = (
+      await readFile(path.join(service.store.runDir(result.runId), "logs.jsonl"), "utf8")
+    )
+      .trim()
+      .split("\n")
+
     expect((await service.store.state(result.runId)).finalized).toBe(true)
+    expect(logs).toHaveLength(events.length)
     expect(result.coverage.dimensions).toBeGreaterThanOrEqual(8)
   })
 })

@@ -36,8 +36,8 @@ EV does not request or store Jira/Bitbucket credentials. Its personal agents reu
 Review exactly one local source:
 
 ```bash
-node bin/ev-ultra-review.mjs review --working-tree --harness copilot
-node bin/ev-ultra-review.mjs review --range origin/main...HEAD --harness opencode
+node bin/ev-ultra-review.mjs review --working-tree
+node bin/ev-ultra-review.mjs review --range origin/main...HEAD
 node bin/ev-ultra-review.mjs review --branch feature --target origin/main
 ```
 
@@ -58,7 +58,7 @@ node bin/ev-ultra-review.mjs challenge <run-id> <finding-id> --statement "The ca
 
 The default `review` operation is read-only except for ignored local run artifacts under `.ev-ultra-review/runs/`. Working-tree analysis reads accepted immutable bytes and carries the documented non-atomic snapshot limitation. `.ev-ultra-review/**` is always excluded from scope, even without a `.gitignore`.
 
-Remote PR review, Jira refresh, and publication fail closed until the required provider, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease are configured. They never silently fall back to weaker local or interactive authority.
+Version 0.5 implements local review sources. The strict, digest-bound Jira/Bitbucket host-artifact schemas are exported and contract-tested, but their CLI ingestion flow is not implemented yet; remote PR review and Jira refresh therefore fail closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease. These operations never silently fall back to weaker local or interactive authority.
 
 ## Run artifacts
 
@@ -118,13 +118,14 @@ npm run pack
 
 Use `npm run format` to format maintained project files. Prettier and ESLint exclude dependencies, generated bundles, coverage, package archives, and `.ev-ultra-review/` runtime state. ESLint requires ordinary functions and callbacks to use arrow expressions; class and interface methods retain method syntax where arrow syntax is not semantically equivalent.
 
-`npm run validate` starts with the formatting check and runs the local deterministic suite. Live model/provider qualification is intentionally separate because it needs authenticated host accounts, qualification ownership, independent fixture/oracle signoff, and non-expired model profiles. A missing live environment is reported as unavailable, never as a pass.
+`npm run validate` starts with the formatting check and runs the local deterministic suite. Optional live host qualification is operator-owned because model selection and authenticated Jira/Bitbucket capabilities belong to the existing Copilot/OpenCode installation. A missing live environment is unavailable, never a pass.
 
 ## Architecture
 
 - `src/orchestrator/` — reducer, feedback budgets, and `ReviewService`
 - `src/persistence/` — inspectable JSONL run store and replay
-- `src/adapters/` — Git, Jira ADF, Bitbucket, HTTP, and capability contracts
+- `src/adapters/` — local Git collection and deterministic Jira ADF normalization
+- `src/domain/host-artifact.ts` — digest-bound normalized handoff from existing host capabilities
 - `src/context/` and `src/review/` — profile, exhaustive coverage, policy matrix, analysis, verification, and rendering
 - `src/publication/` — Conventional Comments and deterministic authority gates
 - `src/security/` — package-owned canonicalization, redaction, and output validation
