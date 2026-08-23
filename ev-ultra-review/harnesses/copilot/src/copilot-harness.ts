@@ -68,7 +68,7 @@ export class CopilotHarness implements HarnessModelRunner {
     return {
       status: errors.length ? "blocked" : "passed",
       bindingAttestations: attestations,
-      harnessVersion: "0.4.0",
+      harnessVersion: "0.5.0",
       sdkProtocolVersion: "qualified-at-runtime",
       policyDigest: canonicalDigest.json("ev.copilot-policy.v1", plan),
       errors

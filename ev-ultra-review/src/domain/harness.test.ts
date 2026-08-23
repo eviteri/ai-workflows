@@ -67,7 +67,7 @@ describe("HarnessModelRunner contract", () => {
 
   it("exposes the same roles through host-specific agent formats", async () => {
     const copilotRoot = path.resolve("harnesses", "copilot", "package", "agents")
-    const openCodeRoot = path.resolve("harnesses", "opencode", "package", ".opencode", "agents")
+    const openCodeRoot = path.resolve("harnesses", "opencode", "package", "agents")
     const [copilotFiles, openCodeFiles] = await Promise.all([
       readdir(copilotRoot),
       readdir(openCodeRoot)

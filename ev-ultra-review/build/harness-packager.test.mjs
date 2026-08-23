@@ -16,19 +16,16 @@ describe("harness package staging", () => {
       const skill = path.join("ev-codebase-context", "SKILL.md")
       const canonical = await readFile(path.join("shared", "skills", skill), "utf8")
       const copilot = await readFile(path.join(copilotPackage, "skills", skill), "utf8")
-      const openCode = await readFile(
-        path.join(openCodePackage, ".opencode", "skills", skill),
-        "utf8"
-      )
+      const openCode = await readFile(path.join(openCodePackage, "skills", skill), "utf8")
 
       expect(copilot).toBe(canonical)
       expect(openCode).toBe(canonical)
-      await expect(readFile(path.join(copilotPackage, "plugin.json"), "utf8")).resolves.toContain(
-        '"skills": "./skills"'
-      )
       await expect(
-        readFile(path.join(openCodePackage, ".opencode", "agents", "ev-reviewer.md"), "utf8")
+        readFile(path.join(openCodePackage, "agents", "ev-reviewer.md"), "utf8")
       ).resolves.toContain("mode: primary")
+      await expect(
+        readFile(path.join(copilotPackage, "agents", "ev-reviewer.agent.md"), "utf8")
+      ).resolves.toContain("name: ev-reviewer")
     } finally {
       await rm(outputRoot, { recursive: true, force: true })
     }

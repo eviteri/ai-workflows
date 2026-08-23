@@ -1,43 +1,34 @@
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
+import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-const exec = promisify(execFile)
+import { installPersonalAssets } from "./personal-assets-installer.js"
+
 const moduleDirectory = path.dirname(fileURLToPath(import.meta.url))
-const root =
+const packageRoot =
   path.basename(moduleDirectory) === "dist"
     ? path.resolve(moduleDirectory, "..")
     : path.resolve(moduleDirectory, "../..")
 
+export const installCopilot = async (
+  targetRoot: string,
+  mode: "install" | "uninstall" = "install",
+  force = false
+): Promise<{ changed: string[]; preserved: string[] }> =>
+  installPersonalAssets({ force, harness: "copilot", mode, packageRoot, targetRoot })
+
 export const main = async (args = process.argv.slice(2)): Promise<void> => {
-  if (args.includes("--smoke")) {
-    const manifest = await import("node:fs/promises").then(({ readFile }) =>
-      readFile(path.join(root, "dist", "manifest.json"), "utf8")
-    )
+  const targetIndex = args.indexOf("--target")
+  const target = targetIndex >= 0 ? args[targetIndex + 1] : path.join(os.homedir(), ".copilot")
 
-    JSON.parse(manifest)
-    process.stdout.write(
-      "Copilot package manifest valid; live plugin-manager smoke requires installed qualified Copilot CLI.\n"
-    )
-
-    return
+  if (!target) {
+    throw new Error("--target requires a path")
   }
 
-  const operation = args.includes("--uninstall")
-    ? "uninstall"
-    : args.includes("--update")
-      ? "update"
-      : "install"
-  const pluginPath = path.join(root, "dist", "harnesses", "copilot", "package")
-  const argv = ["plugin", operation, operation === "uninstall" ? "ev-ultra-review" : pluginPath]
-  const before = await exec("copilot", ["plugin", "list"], { encoding: "utf8" })
+  const result = await installCopilot(
+    target,
+    args.includes("--uninstall") ? "uninstall" : "install",
+    args.includes("--force")
+  )
 
-  await exec("copilot", argv, { encoding: "utf8" })
-  const after = await exec("copilot", ["plugin", "list"], { encoding: "utf8" })
-
-  if (before.stdout === after.stdout && operation !== "update") {
-    throw new Error("Copilot plugin inventory did not change as expected")
-  }
-
-  process.stdout.write(after.stdout)
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
 }

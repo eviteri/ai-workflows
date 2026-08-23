@@ -1,18 +1,18 @@
 import { build } from "esbuild"
 import { createHash } from "node:crypto"
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { stageHarnessPackages } from "./build/harness-packager.mjs"
 
 const outdir = "dist"
 
+await rm(outdir, { recursive: true, force: true })
 await mkdir(outdir, { recursive: true })
 const entryPoints = {
   cli: "src/cli.ts",
   core: "src/index.ts",
   copilotHarness: "harnesses/copilot/src/copilot-harness.ts",
   copilotInstaller: "src/installers/copilot-installer.ts",
-  copilotHook: "harnesses/copilot/src/hook-handler.ts",
   opencodeHarness: "harnesses/opencode/src/opencode-harness.ts",
   opencodeInstaller: "src/installers/opencode-installer.ts"
 }

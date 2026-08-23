@@ -7,8 +7,8 @@ EV Ultra Review is an evidence-first, framework-agnostic code-review orchestrato
 - Node.js `^22.18.0 || ^24.0.0`
 - npm `11.11.0`
 - Git for local sources
-- A qualified host/profile for live Copilot or OpenCode model work
-- Qualified Jira/Bitbucket credentials and capability bindings for remote review
+- An existing GitHub Copilot CLI or OpenCode installation for conversational use
+- Existing authenticated Jira/Bitbucket skills or tools in that host for remote review
 - A qualified cross-machine lease provider for automated publication
 
 The package never installs dependencies in a reviewed repository and never executes command text sourced from a PR, Jira issue, source comment, or model response.
@@ -29,7 +29,7 @@ npm run build
 
 Non-secret configuration may be placed in `.ev-ultra-review/config.json`. Unknown keys are rejected. See `config/workflow-policy.json`, `config/finding-policy.json`, and `config/automation-policy.example.json` for the versioned defaults and automation-policy shape.
 
-Secrets are runtime-only. Production integrations should provide opaque credential handles through the host credential broker; raw values must never enter model inputs, events, artifacts, logs, or reports. `config/skill-sources.json` separates reviewed text guidance from package-owned executable providers.
+EV does not request or store Jira/Bitbucket credentials. Its personal agents reuse the Jira and Bitbucket skills or tools already authenticated in Copilot or OpenCode and pass normalized, source-attributed artifacts into the deterministic workflow. Raw values must never enter model inputs, events, artifacts, logs, or reports.
 
 ## Run
 
@@ -73,26 +73,33 @@ Each run is stored at `.ev-ultra-review/runs/<run-id>/`:
 
 `audit` validates event order, chain links, checkpoint, artifact IDs/digests, and reducer transitions. It never trusts `state.json` as workflow truth.
 
-## Harness installation
+## Install into your existing harnesses
 
-Build first, then install OpenCode project components:
-
-```bash
-node harnesses/opencode/install.mjs --target /path/to/project
-node harnesses/opencode/install.mjs --target /path/to/project --uninstall
-```
-
-The OpenCode installer copies the bundled runtime without running a package manager. Its ownership manifest records every path/digest; reinstall is idempotent, unrelated files are preserved, modified owned files block upgrades unless explicitly forced, and uninstall preserves modified files.
-
-Copilot personal-plugin lifecycle delegates to the official CLI plugin manager:
+Build first. Then copy the EV personal agents and canonical skills into one or both existing harness configurations:
 
 ```bash
 node harnesses/copilot/install.mjs
-node harnesses/copilot/install.mjs --update
-node harnesses/copilot/install.mjs --uninstall
+node harnesses/opencode/install.mjs
 ```
 
-The installed CLI/SDK pair and model profile must pass live qualification. Worker agents have no tools; the coordinator receives only the four application-owned EV tools. Omitted Copilot tools are never treated as restrictive, so every agent file contains an explicit list.
+The default destinations are:
+
+- Copilot agents: `~/.copilot/agents/`
+- Copilot skills: `~/.copilot/skills/`
+- OpenCode agents: `${XDG_CONFIG_HOME:-~/.config}/opencode/agents/`
+- OpenCode skills: `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/`
+- OpenCode command: `${XDG_CONFIG_HOME:-~/.config}/opencode/commands/ev-review.md`
+
+Use `--target <directory>` to test or install into a non-default harness home. Remove only unchanged EV-owned files with:
+
+```bash
+node harnesses/copilot/install.mjs --uninstall
+node harnesses/opencode/install.mjs --uninstall
+```
+
+Both installers keep a path/digest ownership manifest under the harness home, preserve unrelated files, refuse to overwrite modified or unowned files, and preserve user-modified files during uninstall. They do not install or replace Copilot/OpenCode and do not invoke a plugin manager.
+
+After restarting the harness, select `ev-reviewer` (`/agent` in Copilot CLI, or the OpenCode agent selector) or invoke the `ev-review` command in OpenCode. The agent loads the `ev-ultra-review` skill, reuses your already-installed Jira/Bitbucket capabilities when necessary, and invokes the package CLI. The TypeScript core—not the agent prompt—enforces ordered stages, retry limits, the integrity-checked event ledger, finalization, and publication authorization.
 
 ## Test and validation
 
@@ -121,11 +128,11 @@ Use `npm run format` to format maintained project files. Prettier and ESLint exc
 - `src/context/` and `src/review/` — profile, exhaustive coverage, policy matrix, analysis, verification, and rendering
 - `src/publication/` — Conventional Comments and deterministic authority gates
 - `src/security/` — package-owned canonicalization, redaction, and output validation
-- `harnesses/` — host-specific adapters, native package templates, and installers; see [the harness compatibility guide](harnesses/README.md)
+- `harnesses/` — host-specific personal-agent templates and ownership-safe installers; see [the harness compatibility guide](harnesses/README.md)
 - `shared/skills/` — the single canonical source for the two bounded EV guidance skills
 - `build/` — tested build-time staging that injects shared skills into both native harness packages
 
-The shared core does not import either host SDK and never switches on a harness name. Harness composition injects the `HarnessModelRunner` boundary, and strict bindings block on unavailable or mismatched provider/model/variant observations.
+The shared core does not import either host SDK. Host-specific agent metadata provides the conversational entry point; all workflow truth remains in the same CLI/core and run ledger.
 
 ## Security notes
 

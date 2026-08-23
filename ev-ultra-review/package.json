@@ -1,6 +1,6 @@
 {
   "name": "ev-ultra-review",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Evidence-first, multi-harness code-review orchestrator",
   "type": "module",
   "bin": {
@@ -33,7 +33,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build": "node esbuild.config.mjs",
-    "test": "vitest run",
+    "test": "npm run build && vitest run",
     "eval": "vitest run src/review/policies/index.test.ts",
     "qualify": "vitest run src/domain/workflow.test.ts",
     "pack": "npm run build && npm pack --dry-run --cache .ev-ultra-review/npm-cache",

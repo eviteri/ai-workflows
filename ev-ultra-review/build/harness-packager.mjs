@@ -4,8 +4,8 @@ import path from "node:path"
 export const stageHarnessPackages = async ({ workspaceRoot, outputRoot }) => {
   const stagedHarnesses = path.join(outputRoot, "harnesses")
   const canonicalSkills = path.join(workspaceRoot, "shared", "skills")
-  const copilotPackage = path.join(stagedHarnesses, "copilot", "package")
-  const openCodePackage = path.join(stagedHarnesses, "opencode", "package")
+  const copilotPackage = path.join(stagedHarnesses, "copilot", "home")
+  const openCodePackage = path.join(stagedHarnesses, "opencode", "home")
 
   await rm(stagedHarnesses, { recursive: true, force: true })
   await mkdir(stagedHarnesses, { recursive: true })
@@ -16,7 +16,7 @@ export const stageHarnessPackages = async ({ workspaceRoot, outputRoot }) => {
   await cp(path.join(workspaceRoot, "harnesses", "opencode", "package"), openCodePackage, {
     recursive: true
   })
-  await cp(canonicalSkills, path.join(openCodePackage, ".opencode", "skills"), {
+  await cp(canonicalSkills, path.join(openCodePackage, "skills"), {
     recursive: true
   })
 

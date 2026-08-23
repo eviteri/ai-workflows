@@ -47,7 +47,7 @@ const stringFlag = (parsed: Parsed, name: string): string | undefined => {
   return typeof value === "string" ? value : undefined
 }
 
-const usage = (): string => `ev-ultra-review 0.4.0
+const usage = (): string => `ev-ultra-review 0.5.0
 
 Usage:
   ev-ultra-review review --working-tree [--harness copilot|opencode]

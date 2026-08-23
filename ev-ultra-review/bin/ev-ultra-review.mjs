@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const manifest = JSON.parse(await readFile(path.join(root, "dist/manifest.json"), "utf8"))
 const entry = manifest.entrypoints.cli
 
-if (!entry || Object.keys(manifest.entrypoints).length !== 7) {
+if (!entry || Object.keys(manifest.entrypoints).length !== 6) {
   throw new Error("Invalid build manifest")
 }
 

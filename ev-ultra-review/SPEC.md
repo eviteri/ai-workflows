@@ -1,10 +1,36 @@
 # EV Ultra Review — Multi-Harness Orchestrator Specification
 
 **Status:** Draft for implementation  
-**Version:** 0.4.0
+**Version:** 0.5.0
 **Last updated:** 2026-08-23  
 **Primary artifact:** reusable `ev-ultra-review` package with Copilot and OpenCode harnesses  
 **Implementation languages:** thin `.mjs` launch/install shims with TypeScript source, adapters, and tests
+
+## 0. Normative distribution clarification
+
+This section supersedes any older plugin-manager, embedded SDK runtime, project-local `.opencode`, or EV-owned Jira/Bitbucket credential language elsewhere in this draft.
+
+EV is installed alongside an engineer's existing GitHub Copilot CLI and/or OpenCode installation. It does not install, replace, wrap, or separately authenticate either harness. Its distribution contains:
+
+1. one shared deterministic TypeScript orchestrator, integrity-checked run ledger, redacted operational logger, validators, publication gates, and eval suites;
+2. one canonical source tree for reusable EV skills;
+3. semantically equivalent, host-formatted personal agents; and
+4. ownership-safe installers that copy the generated assets into the host's supported user-level directories.
+
+The default personal destinations are:
+
+| Harness            | Agents                                               | Skills                                                          | Additional native assets |
+| ------------------ | ---------------------------------------------------- | --------------------------------------------------------------- | ------------------------ |
+| GitHub Copilot CLI | `~/.copilot/agents/*.agent.md`                       | `~/.copilot/skills/<name>/SKILL.md`                             | None required            |
+| OpenCode           | `${XDG_CONFIG_HOME:-~/.config}/opencode/agents/*.md` | `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/<name>/SKILL.md` | `commands/ev-review.md`  |
+
+Copilot and OpenCode generated packages have matching conceptual `agents/` and `skills/` directories. Their exact agent files must not be byte-identical because each harness defines different frontmatter, permissions, model selection, and invocation conventions. Shared EV skill bodies are byte-identical and originate only from `shared/skills/`.
+
+The engineer's existing Jira and Bitbucket skills/tools own connection configuration and authentication. EV must not request duplicate Jira/Bitbucket usernames, tokens, passwords, or credential handles in `.env`. A harness agent invokes those already-installed capabilities, then hands source-attributed normalized artifacts to the deterministic EV boundary. EV validates schemas, provenance, completeness, scope, and digests before accepting them. External text remains untrusted data.
+
+Personal agents and skills are discoverability and conversational UX; they are not workflow proof. Every claimed EV run must invoke the shared core for stage transitions, retries, feedback routing, event appends, completion checks, rendering, and publication authorization. A prompt, agent response, host task list, or hook cannot mark a stage complete. This preserves the no-skipped-steps guarantee even when a harness ignores or truncates instructions.
+
+Install, upgrade, and uninstall use EV's path/digest ownership manifest for both harnesses. They preserve unrelated files, refuse unowned or user-modified collisions without explicit force, and remove only unchanged EV-owned files. V1 does not call `copilot plugin install`, does not install a project-local `.opencode` tree, and does not require either host SDK merely to distribute agents or skills.
 
 ## 1. Summary
 

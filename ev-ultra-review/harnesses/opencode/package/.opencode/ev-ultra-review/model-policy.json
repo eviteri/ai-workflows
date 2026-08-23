@@ -1,9 +1,0 @@
-{
-  "schemaVersion": 1,
-  "harness": "opencode",
-  "qualifiedAt": "2026-08-23",
-  "expiresAt": "2026-09-22",
-  "profiles": {},
-  "automatedModeRequiresExplicitProfile": true,
-  "strictRoles": ["risk_analyzer", "finding_verifier"]
-}
