@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "allowedDestinations": [{ "workspace": "example", "repository": "service" }],
+  "allowedActions": [
+    "bitbucket.pr.comment.inline.issue",
+    "bitbucket.pr.comment.top_level.clean",
+    "bitbucket.pr.comment.reply.correction"
+  ],
+  "publicationLeaseProviderId": "qualified-external-lease",
+  "expectedActorUuid": "{bitbucket-account-uuid}",
+  "markerKeyId": "ev-review-bot-2026-q3",
+  "protectedBaseRefs": ["refs/heads/main"],
+  "expiresAt": "2026-12-31T23:59:59Z"
+}

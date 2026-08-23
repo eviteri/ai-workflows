@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { canonicalDigest } from "../security/canonical-digest.js";
+import {
+  PublicationGate,
+  createInteractiveApproval,
+  prepareIntent,
+  type PublicationIdentity
+} from "./publication-gate.js";
+import type { ReviewResult } from "../review/renderer.js";
+const identityBase = {
+  expectedActorUuid: "actor",
+  markerKeyId: "key",
+  bitbucketCredentialHandleId: "bb",
+  markerKeyHandleId: "hmac",
+  trustSource: "interactive_credential_broker" as const,
+  provenanceArtifactId: "p"
+};
+const identity: PublicationIdentity = {
+  ...identityBase,
+  identityDigest: canonicalDigest.json("ev.publication-identity.v1", identityBase)
+};
+const result: ReviewResult = {
+  runId: "r",
+  source: "range",
+  scopeDigest: "s",
+  baseSha: "a",
+  headSha: "b",
+  intent: "none",
+  findings: [],
+  checks: [],
+  coverage: { total: 1, inspected: 1, excluded: 0, unsupported: 0, dimensions: 8 },
+  limitations: [],
+  reviewDigest: "d"
+};
+describe("publication authority", () => {
+  it("permits a clean comment only with matching one-time approval", () => {
+    const intent = prepareIntent(
+      result,
+      { workspace: "w", repository: "r", pullRequestId: 1 },
+      "t",
+      identity
+    );
+    expect(intent.actions).toHaveLength(1);
+    expect(intent.actions[0]?.body).toBe("Looks good to me — no problems found.");
+    const gate = new PublicationGate();
+    const approval = createInteractiveApproval(intent, identity);
+    expect(gate.approve(intent, identity, approval).intentDigest).toBe(intent.intentDigest);
+    expect(() => gate.approve(intent, identity, approval)).toThrow(/replay/);
+  });
+  it("blocks clean publication for partial review", () => {
+    expect(() =>
+      prepareIntent(
+        { ...result, limitations: ["unsupported binary"] },
+        { workspace: "w", repository: "r", pullRequestId: 1 },
+        "t",
+        identity
+      )
+    ).toThrow(/Partial/);
+  });
+});

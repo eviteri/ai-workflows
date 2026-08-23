@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "workflowVersion": "1.0.0",
+  "stages": [
+    "preflight_scope",
+    "acquire_and_profile",
+    "coverage_and_context",
+    "analyze",
+    "verify_and_check",
+    "reconcile",
+    "render_and_quality",
+    "finalize"
+  ],
+  "feedback": {
+    "maxAttemptsPerSubcheck": 3,
+    "maxEvidenceRequestsPerSubcheck": 2,
+    "maxAttemptEpochsPerRun": 3,
+    "maxInfrastructureRetriesPerCall": 2
+  },
+  "hardExclusions": [".ev-ultra-review/**"]
+}

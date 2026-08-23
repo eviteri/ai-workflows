@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "severities": ["critical", "major", "minor"],
+  "blockingInvariants": [
+    "changed_location",
+    "reachable_path",
+    "material_impact",
+    "context_inspected",
+    "disproof_attempted",
+    "proof_sufficient",
+    "isolated_verifier",
+    "high_confidence",
+    "revision_current"
+  ],
+  "minimumEvidenceItems": 2,
+  "allowForcedFindings": false
+}

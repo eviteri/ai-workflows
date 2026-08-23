@@ -1,0 +1,9 @@
+{
+  "name": "ev-ultra-review",
+  "version": "0.4.0",
+  "description": "Evidence-first review orchestrator tools and agents",
+  "license": "MIT",
+  "agents": "./agents",
+  "skills": "./skills",
+  "hooks": "./hooks.json"
+}

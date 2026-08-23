@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "bindings": [],
+  "v1ExecutableProviderPolicy": "package-owned-pinned-only"
+}

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "harness": "copilot-cli",
+  "qualifiedAt": "2026-08-23",
+  "expiresAt": "2026-09-22",
+  "strict": true,
+  "roles": {
+    "coordinator": { "modelId": "gpt-5.4", "reasoningEffort": "medium" },
+    "intent_reader": { "modelId": "claude-haiku-4.5", "reasoningEffort": "low" },
+    "risk_analyzer": { "modelId": "gpt-5.3-codex", "reasoningEffort": "high", "fallback": false },
+    "finding_verifier": { "modelId": "gpt-5.4", "reasoningEffort": "high", "fallback": false }
+  },
+  "permissions": { "disableBypassPermissionsMode": "disable", "rejectBroadFlags": true }
+}
