@@ -1,8 +1,8 @@
-import eslint from "@eslint/js";
-import eslintConfigPrettier from "eslint-config-prettier";
-import preferArrowFunctions from "eslint-plugin-prefer-arrow-functions";
-import tseslint from "typescript-eslint";
-import { blankLinesBetweenFunctions } from "./eslint-rules/blank-lines-between-functions.mjs";
+import eslint from "@eslint/js"
+import eslintConfigPrettier from "eslint-config-prettier"
+import preferArrowFunctions from "eslint-plugin-prefer-arrow-functions"
+import tseslint from "typescript-eslint"
+import { blankLinesBetweenFunctions } from "./eslint-rules/blank-lines-between-functions.mjs"
 
 const paddingLineBetweenStatements = [
   "error",
@@ -11,7 +11,7 @@ const paddingLineBetweenStatements = [
   { blankLine: "any", prev: ["const", "let"], next: ["const", "let"] },
   { blankLine: "always", prev: "*", next: "block-like" },
   { blankLine: "always", prev: "block-like", next: "*" }
-];
+]
 
 export default tseslint.config(
   {
@@ -70,4 +70,4 @@ export default tseslint.config(
     files: ["**/*.ts", "**/*.mjs"],
     rules: { curly: ["error", "all"] }
   }
-);
+)

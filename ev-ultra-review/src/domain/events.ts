@@ -40,30 +40,30 @@ export const EVENT_TYPES = [
   "publication_completed",
   "publication_partial",
   "publication_failed"
-] as const;
+] as const
 
-export type RunEventType = (typeof EVENT_TYPES)[number];
+export type RunEventType = (typeof EVENT_TYPES)[number]
 
 export interface RunEvent {
-  schemaVersion: 1;
-  workflowVersion: string;
-  runId: string;
-  sequence: number;
-  reviewRevision: number;
-  stepId: string;
-  subcheckId?: string;
-  planItemId?: string;
-  attempt: number;
-  attemptEpoch: number;
-  fencingToken: string;
-  type: RunEventType;
-  timestamp: string;
-  payloadArtifactId?: string;
-  artifactIds: string[];
-  payloadDigest: string;
-  previousEventDigest: string;
-  eventDigest: string;
-  validationErrors?: string[];
+  schemaVersion: 1
+  workflowVersion: string
+  runId: string
+  sequence: number
+  reviewRevision: number
+  stepId: string
+  subcheckId?: string
+  planItemId?: string
+  attempt: number
+  attemptEpoch: number
+  fencingToken: string
+  type: RunEventType
+  timestamp: string
+  payloadArtifactId?: string
+  artifactIds: string[]
+  payloadDigest: string
+  previousEventDigest: string
+  eventDigest: string
+  validationErrors?: string[]
 }
 
 export type NewRunEvent = Omit<
@@ -74,4 +74,4 @@ export type NewRunEvent = Omit<
   | "timestamp"
   | "previousEventDigest"
   | "eventDigest"
->;
+>

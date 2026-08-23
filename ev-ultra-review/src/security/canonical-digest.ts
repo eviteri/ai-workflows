@@ -1,13 +1,13 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto"
 
-export type Canonicalization = "jcs-rfc8785" | "utf8-lf" | "raw-bytes";
+export type Canonicalization = "jcs-rfc8785" | "utf8-lf" | "raw-bytes"
 
 export interface DigestRequest {
-  canonicalization: Canonicalization;
-  domain: string;
-  schemaVersion: number;
-  projectionId: string;
-  value: unknown;
+  canonicalization: Canonicalization
+  domain: string
+  schemaVersion: number
+  projectionId: string
+  value: unknown
 }
 
 const projectionFields = new Map<string, readonly string[]>([
@@ -20,21 +20,21 @@ const projectionFields = new Map<string, readonly string[]>([
   ["ev.policy.v1", []],
   ["ev.publication-intent.v1", []],
   ["ev.jira-issue.v1", []]
-]);
+])
 
 const assertIJson = (value: unknown, seen = new Set<object>()): void => {
   if (
     typeof value === "number" &&
     (!Number.isFinite(value) || (!Number.isSafeInteger(value) && !Number.isInteger(value)))
   ) {
-    throw new TypeError("Non-I-JSON number");
+    throw new TypeError("Non-I-JSON number")
   }
 
   if (
     typeof value === "string" &&
     /[\uD800-\uDFFF]/u.test(value.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/gu, ""))
   ) {
-    throw new TypeError("Lone surrogate");
+    throw new TypeError("Lone surrogate")
   }
 
   if (
@@ -43,23 +43,23 @@ const assertIJson = (value: unknown, seen = new Set<object>()): void => {
     typeof value === "function" ||
     typeof value === "symbol"
   ) {
-    throw new TypeError("Unsupported JSON value");
+    throw new TypeError("Unsupported JSON value")
   }
 
   if (value && typeof value === "object") {
     if (seen.has(value)) {
-      throw new TypeError("Cyclic value");
+      throw new TypeError("Cyclic value")
     }
 
-    seen.add(value);
+    seen.add(value)
 
     for (const item of Array.isArray(value) ? value : Object.values(value)) {
-      assertIJson(item, seen);
+      assertIJson(item, seen)
     }
 
-    seen.delete(value);
+    seen.delete(value)
   }
-};
+}
 
 const canonicalize = (value: unknown): string => {
   if (
@@ -68,11 +68,11 @@ const canonicalize = (value: unknown): string => {
     typeof value === "number" ||
     typeof value === "string"
   ) {
-    return JSON.stringify(value);
+    return JSON.stringify(value)
   }
 
   if (Array.isArray(value)) {
-    return `[${value.map(canonicalize).join(",")}]`;
+    return `[${value.map(canonicalize).join(",")}]`
   }
 
   if (value && typeof value === "object") {
@@ -81,27 +81,27 @@ const canonicalize = (value: unknown): string => {
       .map(
         (key) => `${JSON.stringify(key)}:${canonicalize((value as Record<string, unknown>)[key])}`
       )
-      .join(",")}}`;
+      .join(",")}}`
   }
 
-  throw new TypeError("Unsupported canonical JSON value");
-};
+  throw new TypeError("Unsupported canonical JSON value")
+}
 
 export class CanonicalDigest {
   registerProjection(id: string, fields: readonly string[]): void {
     if (projectionFields.has(id)) {
-      throw new Error(`Projection already registered: ${id}`);
+      throw new Error(`Projection already registered: ${id}`)
     }
 
-    projectionFields.set(id, fields);
+    projectionFields.set(id, fields)
   }
 
   digest(request: DigestRequest): string {
     if (!projectionFields.has(request.projectionId)) {
-      throw new Error(`Unregistered projection: ${request.projectionId}`);
+      throw new Error(`Unregistered projection: ${request.projectionId}`)
     }
 
-    let value = request.value;
+    let value = request.value
 
     if (request.canonicalization !== "jcs-rfc8785") {
       const bytes =
@@ -109,11 +109,11 @@ export class CanonicalDigest {
           ? Buffer.from(String(request.value).replace(/\r\n?/g, "\n"), "utf8")
           : Buffer.isBuffer(request.value)
             ? request.value
-            : Buffer.from(request.value as Uint8Array);
+            : Buffer.from(request.value as Uint8Array)
 
-      value = { byteLength: bytes.byteLength, payloadBase64url: bytes.toString("base64url") };
+      value = { byteLength: bytes.byteLength, payloadBase64url: bytes.toString("base64url") }
     } else {
-      assertIJson(value);
+      assertIJson(value)
     }
 
     const envelope = {
@@ -123,9 +123,9 @@ export class CanonicalDigest {
       schemaVersion: request.schemaVersion,
       projectionId: request.projectionId,
       value
-    };
+    }
 
-    return createHash("sha256").update(canonicalize(envelope)).digest("hex");
+    return createHash("sha256").update(canonicalize(envelope)).digest("hex")
   }
 
   json(domain: string, value: unknown, projectionId = "ev.generic.v1"): string {
@@ -135,7 +135,7 @@ export class CanonicalDigest {
       schemaVersion: 1,
       projectionId,
       value
-    });
+    })
   }
 
   bytes(domain: string, value: Uint8Array): string {
@@ -145,15 +145,15 @@ export class CanonicalDigest {
       schemaVersion: 1,
       projectionId: "ev.artifact.v1",
       value
-    });
+    })
   }
 }
 
 export const constantTimeEqual = (a: string, b: string): boolean => {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
+  const left = Buffer.from(a)
+  const right = Buffer.from(b)
 
-  return left.length === right.length && timingSafeEqual(left, right);
-};
+  return left.length === right.length && timingSafeEqual(left, right)
+}
 
-export const canonicalDigest = new CanonicalDigest();
+export const canonicalDigest = new CanonicalDigest()

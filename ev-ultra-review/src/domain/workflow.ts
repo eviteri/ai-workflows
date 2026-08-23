@@ -1,4 +1,4 @@
-export const WORKFLOW_VERSION = "1.0.0";
+export const WORKFLOW_VERSION = "1.0.0"
 export const STAGES = [
   "preflight_scope",
   "acquire_and_profile",
@@ -8,38 +8,38 @@ export const STAGES = [
   "reconcile",
   "render_and_quality",
   "finalize"
-] as const;
+] as const
 
-export type StageId = (typeof STAGES)[number];
+export type StageId = (typeof STAGES)[number]
 
 export type StepOutcome =
-  "pending" | "running" | "succeeded" | "failed" | "blocked" | "not_applicable";
+  "pending" | "running" | "succeeded" | "failed" | "blocked" | "not_applicable"
 
 export interface StageState {
-  id: StageId;
-  outcome: StepOutcome;
-  attempt: number;
-  artifactIds: string[];
-  errors: string[];
+  id: StageId
+  outcome: StepOutcome
+  attempt: number
+  artifactIds: string[]
+  errors: string[]
 }
 
 export interface ReviewState {
-  runId: string;
-  reviewRevision: number;
-  bootstrap: "pending" | "planned" | "title_decided" | "run_planned";
-  stages: Record<StageId, StageState>;
-  finalized: boolean;
-  stale: boolean;
-  cancelled: boolean;
-  lastSequence: number;
-  lastEventDigest: string;
+  runId: string
+  reviewRevision: number
+  bootstrap: "pending" | "planned" | "title_decided" | "run_planned"
+  stages: Record<StageId, StageState>
+  finalized: boolean
+  stale: boolean
+  cancelled: boolean
+  lastSequence: number
+  lastEventDigest: string
 }
 
 export const initialState = (runId: string): ReviewState => {
-  const stages = {} as Record<StageId, StageState>;
+  const stages = {} as Record<StageId, StageState>
 
   for (const id of STAGES) {
-    stages[id] = { id, outcome: "pending", attempt: 0, artifactIds: [], errors: [] };
+    stages[id] = { id, outcome: "pending", attempt: 0, artifactIds: [], errors: [] }
   }
 
   return {
@@ -52,5 +52,5 @@ export const initialState = (runId: string): ReviewState => {
     cancelled: false,
     lastSequence: 0,
     lastEventDigest: "GENESIS"
-  };
-};
+  }
+}

@@ -1,7 +1,7 @@
-import { appendFile, mkdir } from "node:fs/promises";
-import path from "node:path";
-import { redact } from "../security/redaction.js";
-import type { RunEvent } from "../domain/events.js";
+import { appendFile, mkdir } from "node:fs/promises"
+import path from "node:path"
+import { redact } from "../security/redaction.js"
+import type { RunEvent } from "../domain/events.js"
 export const METRIC_IDS = [
   "ev_review_stage_outcome_total",
   "ev_review_stage_duration_ms",
@@ -17,9 +17,9 @@ export const METRIC_IDS = [
   "ev_review_publication_block_total",
   "ev_review_publication_action_total",
   "ev_review_model_usage_total"
-] as const;
+] as const
 
-export type MetricId = (typeof METRIC_IDS)[number];
+export type MetricId = (typeof METRIC_IDS)[number]
 
 const dimensionAllowlist = new Set([
   "stage",
@@ -32,38 +32,38 @@ const dimensionAllowlist = new Set([
   "validation",
   "marker",
   "leaseLoss"
-]);
+])
 
 export interface MetricEvent {
-  schemaVersion: 1;
-  metricId: MetricId;
-  runId: string;
-  reviewRevision: number;
-  workflowVersion: string;
-  sequence: number;
-  stepId: string;
-  dimensions: Record<string, string>;
-  value: number;
-  artifactDigest: string;
+  schemaVersion: 1
+  metricId: MetricId
+  runId: string
+  reviewRevision: number
+  workflowVersion: string
+  sequence: number
+  stepId: string
+  dimensions: Record<string, string>
+  value: number
+  artifactDigest: string
 }
 
 export class OperationalLogger {
   constructor(private readonly runDirectory: string) {}
 
   async log(value: {
-    level: "debug" | "info" | "warn" | "error";
-    code: string;
-    message: string;
-    sequence?: number;
+    level: "debug" | "info" | "warn" | "error"
+    code: string
+    message: string
+    sequence?: number
   }): Promise<void> {
-    const cleaned = redact(value.message);
+    const cleaned = redact(value.message)
 
-    await mkdir(this.runDirectory, { recursive: true, mode: 0o700 });
+    await mkdir(this.runDirectory, { recursive: true, mode: 0o700 })
     await appendFile(
       path.join(this.runDirectory, "logs.jsonl"),
       `${JSON.stringify({ schemaVersion: 1, timestamp: new Date().toISOString(), ...value, message: cleaned.value, redacted: cleaned.changed })}\n`,
       { mode: 0o600 }
-    );
+    )
   }
 }
 
@@ -74,16 +74,16 @@ export const metric = (
   value = 1
 ): MetricEvent => {
   if (!METRIC_IDS.includes(metricId)) {
-    throw new Error("Unknown metric ID");
+    throw new Error("Unknown metric ID")
   }
 
   for (const [key, item] of Object.entries(dimensions)) {
     if (!dimensionAllowlist.has(key)) {
-      throw new Error(`High-cardinality or unknown metric dimension: ${key}`);
+      throw new Error(`High-cardinality or unknown metric dimension: ${key}`)
     }
 
     if (item.length > 64) {
-      throw new Error(`Metric dimension is too large: ${key}`);
+      throw new Error(`Metric dimension is too large: ${key}`)
     }
   }
 
@@ -98,11 +98,11 @@ export const metric = (
     dimensions,
     value,
     artifactDigest: event.payloadDigest
-  };
-};
+  }
+}
 
 export const authoritativeMetrics = (events: RunEvent[]): MetricEvent[] => {
-  const metrics: MetricEvent[] = [];
+  const metrics: MetricEvent[] = []
 
   for (const event of events) {
     if (
@@ -115,15 +115,15 @@ export const authoritativeMetrics = (events: RunEvent[]): MetricEvent[] => {
           stage: event.stepId,
           outcome: event.type.slice(5)
         })
-      );
+      )
     }
 
     if (event.type === "feedback_issued") {
-      metrics.push(metric("ev_review_retry_total", event, { reason: "correction" }));
+      metrics.push(metric("ev_review_retry_total", event, { reason: "correction" }))
     }
 
     if (event.type === "run_stale") {
-      metrics.push(metric("ev_review_stale_total", event, { reason: "scope_or_remote_drift" }));
+      metrics.push(metric("ev_review_stale_total", event, { reason: "scope_or_remote_drift" }))
     }
 
     if (
@@ -138,9 +138,9 @@ export const authoritativeMetrics = (events: RunEvent[]): MetricEvent[] => {
         metric("ev_review_publication_action_total", event, {
           status: event.type.replace("publication_", "")
         })
-      );
+      )
     }
   }
 
-  return metrics;
-};
+  return metrics
+}

@@ -1,29 +1,29 @@
-import type { VerifiedFinding } from "../domain/artifacts.js";
+import type { VerifiedFinding } from "../domain/artifacts.js"
 
 export interface ReviewResult {
-  runId: string;
-  source: string;
-  scopeDigest: string;
-  baseSha?: string;
-  headSha: string;
-  intent: string;
-  findings: VerifiedFinding[];
-  checks: Array<{ status: string; command?: string; reason: string }>;
+  runId: string
+  source: string
+  scopeDigest: string
+  baseSha?: string
+  headSha: string
+  intent: string
+  findings: VerifiedFinding[]
+  checks: Array<{ status: string; command?: string; reason: string }>
   coverage: {
-    total: number;
-    inspected: number;
-    excluded: number;
-    unsupported: number;
-    dimensions: number;
-  };
-  limitations: string[];
-  reviewDigest: string;
+    total: number
+    inspected: number
+    excluded: number
+    unsupported: number
+    dimensions: number
+  }
+  limitations: string[]
+  reviewDigest: string
 }
 
 export const renderMarkdown = (result: ReviewResult): string => {
-  const counts = { critical: 0, major: 0, minor: 0 };
+  const counts = { critical: 0, major: 0, minor: 0 }
 
-  result.findings.forEach((item) => (counts[item.proposedSeverity] += 1));
+  result.findings.forEach((item) => (counts[item.proposedSeverity] += 1))
   const lines = [
     "## Review Summary",
     "",
@@ -39,10 +39,10 @@ export const renderMarkdown = (result: ReviewResult): string => {
     "",
     "## Findings",
     ""
-  ];
+  ]
 
   if (!result.findings.length) {
-    lines.push("No findings survived verification.", "");
+    lines.push("No findings survived verification.", "")
   }
 
   for (const finding of result.findings) {
@@ -56,7 +56,7 @@ export const renderMarkdown = (result: ReviewResult): string => {
       `**Blocking:** ${finding.blocking ? "yes" : "no"}`,
       `**Suggested direction:** ${finding.remediationDirection}`,
       ""
-    );
+    )
   }
 
   lines.push(
@@ -80,7 +80,7 @@ export const renderMarkdown = (result: ReviewResult): string => {
     "",
     `Run \`${result.runId}\` · workflow 1.0.0 · review digest \`${result.reviewDigest}\``,
     ""
-  );
+  )
 
-  return `${lines.join("\n")}\n`;
-};
+  return `${lines.join("\n")}\n`
+}

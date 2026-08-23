@@ -329,46 +329,46 @@ export type SemanticEntrypointKey =
   | "copilotInstaller"
   | "copilotHook"
   | "opencodeHarness"
-  | "opencodeInstaller";
+  | "opencodeInstaller"
 
 export interface BuildEntrypoint {
-  path: string;
-  digest: string;
-  allowedHostExternals: string[];
+  path: string
+  digest: string
+  allowedHostExternals: string[]
 }
 
 export interface BuildManifest {
-  schemaVersion: number;
-  nodeRange: string;
-  toolchainDigests: Record<string, string>;
-  entrypoints: Record<SemanticEntrypointKey, BuildEntrypoint>;
-  payloadOutputDigests: Record<string, string>;
-  manifestDigest: string;
+  schemaVersion: number
+  nodeRange: string
+  toolchainDigests: Record<string, string>
+  entrypoints: Record<SemanticEntrypointKey, BuildEntrypoint>
+  payloadOutputDigests: Record<string, string>
+  manifestDigest: string
 }
 
-export type StepOutcome = "succeeded" | "failed" | "blocked" | "not_applicable";
+export type StepOutcome = "succeeded" | "failed" | "blocked" | "not_applicable"
 
-export type ValidationStatus = "passed" | "failed" | "blocked" | "not_applicable";
+export type ValidationStatus = "passed" | "failed" | "blocked" | "not_applicable"
 
 export interface SourceLocation {
-  path: string;
-  side: "new" | "old";
-  line: number;
-  revision: { kind: "commit"; commitSha: string } | { kind: "working_tree"; scopeDigest: string };
+  path: string
+  side: "new" | "old"
+  line: number
+  revision: { kind: "commit"; commitSha: string } | { kind: "working_tree"; scopeDigest: string }
 }
 
 interface EvidenceBase {
-  summary: string;
-  artifactId: string;
-  digest: string;
-  sourceSequence: number;
-  schemaVersion: number;
+  summary: string
+  artifactId: string
+  digest: string
+  sourceSequence: number
+  schemaVersion: number
 }
 
 export type Evidence =
   | (EvidenceBase & {
-      kind: "diff" | "source_context" | "call_site";
-      location: SourceLocation;
+      kind: "diff" | "source_context" | "call_site"
+      location: SourceLocation
     })
   | (EvidenceBase & {
       kind:
@@ -380,63 +380,63 @@ export type Evidence =
         | "generated_artifact"
         | "detector"
         | "policy"
-        | "scanner";
-      location?: SourceLocation;
-    });
+        | "scanner"
+      location?: SourceLocation
+    })
 
 export interface CandidateFinding {
-  id: string;
-  location: SourceLocation;
-  claim: string;
-  impact: string;
-  affectedPath: string[];
-  proposedSeverity: "critical" | "major" | "minor";
-  evidenceIds: string[];
+  id: string
+  location: SourceLocation
+  claim: string
+  impact: string
+  affectedPath: string[]
+  proposedSeverity: "critical" | "major" | "minor"
+  evidenceIds: string[]
 }
 
 export interface VerifiedFinding extends CandidateFinding {
-  status: "verified";
-  validationIds: string[];
-  attemptedDisproof: string;
-  confidence: "high" | "medium";
-  remediationDirection: string;
+  status: "verified"
+  validationIds: string[]
+  attemptedDisproof: string
+  confidence: "high" | "medium"
+  remediationDirection: string
 }
 
 export type FinalFindingDisposition =
   | {
-      findingId: string;
-      state: "confirmed";
-      finalSeverity: "critical" | "major" | "minor";
+      findingId: string
+      state: "confirmed"
+      finalSeverity: "critical" | "major" | "minor"
     }
   | {
-      findingId: string;
-      state: "downgraded";
-      finalSeverity: "major" | "minor";
-      reason: string;
+      findingId: string
+      state: "downgraded"
+      finalSeverity: "major" | "minor"
+      reason: string
     }
   | {
-      findingId: string;
-      state: "withdrawn";
-      reason: string;
-      counterevidenceIds: string[];
+      findingId: string
+      state: "withdrawn"
+      reason: string
+      counterevidenceIds: string[]
     }
   | {
-      findingId: string;
-      state: "needs_information";
-      reason: string;
-      missingEvidenceIds: string[];
-    };
+      findingId: string
+      state: "needs_information"
+      reason: string
+      missingEvidenceIds: string[]
+    }
 
 export interface ChallengeArtifact {
-  challengeId: string;
-  findingId: string;
-  reviewRevisionFrom: number;
-  actorKind: "human";
-  actorId: string;
-  channel: "cli" | "copilot" | "opencode";
-  humanAuthorizationArtifactId: string;
-  statementDigest: string;
-  receivedAt: string;
+  challengeId: string
+  findingId: string
+  reviewRevisionFrom: number
+  actorKind: "human"
+  actorId: string
+  channel: "cli" | "copilot" | "opencode"
+  humanAuthorizationArtifactId: string
+  statementDigest: string
+  receivedAt: string
 }
 
 export type BlockingInvariantId =
@@ -448,427 +448,427 @@ export type BlockingInvariantId =
   | "proof_sufficient"
   | "isolated_verifier"
   | "high_confidence"
-  | "revision_current";
+  | "revision_current"
 
 export interface StaticProofNode {
-  id: string;
-  location: SourceLocation;
-  fact: string;
-  evidenceId: string;
+  id: string
+  location: SourceLocation
+  fact: string
+  evidenceId: string
 }
 
 export interface StaticProofEdge {
-  fromNodeId: string;
-  toNodeId: string;
-  predicate: string;
-  evidenceId: string;
-  dynamic: boolean;
-  dynamicValidationId?: string;
+  fromNodeId: string
+  toNodeId: string
+  predicate: string
+  evidenceId: string
+  dynamic: boolean
+  dynamicValidationId?: string
 }
 
 export type BlockingProof =
   | {
-      kind: "static_path";
-      nodes: [StaticProofNode, ...StaticProofNode[]];
-      edges: [StaticProofEdge, ...StaticProofEdge[]];
-      baseToHeadDeltaEvidenceId: string;
-      unresolvedAssumptions: [];
+      kind: "static_path"
+      nodes: [StaticProofNode, ...StaticProofNode[]]
+      edges: [StaticProofEdge, ...StaticProofEdge[]]
+      baseToHeadDeltaEvidenceId: string
+      unresolvedAssumptions: []
     }
   | {
-      kind: "head_vs_base_failure";
-      comparisonCheckId: string;
-      headResultId: string;
-      baseResultId: string;
-      environmentDigest: string;
+      kind: "head_vs_base_failure"
+      comparisonCheckId: string
+      headResultId: string
+      baseResultId: string
+      environmentDigest: string
     }
   | {
-      kind: "tool_failure";
-      toolResultId: string;
-      ruleId: string;
-      changedBehaviorEvidenceId: string;
-      falsePositiveControlIds: string[];
-    };
+      kind: "tool_failure"
+      toolResultId: string
+      ruleId: string
+      changedBehaviorEvidenceId: string
+      falsePositiveControlIds: string[]
+    }
 
 export type BlockingDecision =
   | {
-      findingId: string;
-      eligible: false;
-      failedInvariantIds: string[];
-      reason: string;
+      findingId: string
+      eligible: false
+      failedInvariantIds: string[]
+      reason: string
     }
   | {
-      findingId: string;
-      eligible: true;
-      findingDigest: string;
-      scopeDigest: string;
-      evidenceRevision: number;
-      challengeRevision: number;
-      proof: BlockingProof;
-      confirmedVerifierAttemptId: string;
-      invariantResults: Record<BlockingInvariantId, "passed">;
-      reason: string;
-    };
+      findingId: string
+      eligible: true
+      findingDigest: string
+      scopeDigest: string
+      evidenceRevision: number
+      challengeRevision: number
+      proof: BlockingProof
+      confirmedVerifierAttemptId: string
+      invariantResults: Record<BlockingInvariantId, "passed">
+      reason: string
+    }
 
 export interface CheckResult {
-  id: string;
-  commandRequestId: string;
-  cwd: string;
-  status: ValidationStatus;
-  exitCode?: number;
-  durationMs?: number;
-  outputArtifactId?: string;
-  reason?: string;
+  id: string
+  commandRequestId: string
+  cwd: string
+  status: ValidationStatus
+  exitCode?: number
+  durationMs?: number
+  outputArtifactId?: string
+  reason?: string
 }
 
 export interface CommandPolicy {
-  policyId: string;
-  trustSource: "cli" | "protected_base";
-  allowedExecutableDigests: Record<string, string[]>;
-  allowedEnvironmentKeys: string[];
-  environmentValuePolicyIds: Record<string, string>;
-  allowedReadRoots: string[];
-  allowedWriteRoots: string[];
-  allowedNetworkOrigins: string[];
-  maxProcesses: number;
-  timeoutMs: number;
-  maxOutputBytes: number;
-  policyDigest: string;
+  policyId: string
+  trustSource: "cli" | "protected_base"
+  allowedExecutableDigests: Record<string, string[]>
+  allowedEnvironmentKeys: string[]
+  environmentValuePolicyIds: Record<string, string>
+  allowedReadRoots: string[]
+  allowedWriteRoots: string[]
+  allowedNetworkOrigins: string[]
+  maxProcesses: number
+  timeoutMs: number
+  maxOutputBytes: number
+  policyDigest: string
 }
 
 export interface CommandRequest {
-  id: string;
-  executable: string;
-  executableDigest: string;
-  argv: [string, ...string[]];
-  shell: false;
-  cwd: string;
-  environment: Record<string, string>;
-  environmentDigest: string;
-  readRoots: string[];
-  writeRoots: string[];
-  networkOrigins: string[];
-  definitionSource: "cli" | "protected_base" | "pr_head_proposal";
-  policyDigest: string;
-  requestDigest: string;
+  id: string
+  executable: string
+  executableDigest: string
+  argv: [string, ...string[]]
+  shell: false
+  cwd: string
+  environment: Record<string, string>
+  environmentDigest: string
+  readRoots: string[]
+  writeRoots: string[]
+  networkOrigins: string[]
+  definitionSource: "cli" | "protected_base" | "pr_head_proposal"
+  policyDigest: string
+  requestDigest: string
 }
 
 export interface ComparisonCheckResult {
-  id: string;
-  commandRequestDigest: string;
-  baseSnapshotDigest: string;
-  headSnapshotDigest: string;
-  environmentDigest: string;
-  baseResultId: string;
-  headResultId: string;
-  comparable: boolean;
-  differenceAttributableToPatch: boolean;
-  reason: string;
+  id: string
+  commandRequestDigest: string
+  baseSnapshotDigest: string
+  headSnapshotDigest: string
+  environmentDigest: string
+  baseResultId: string
+  headResultId: string
+  comparable: boolean
+  differenceAttributableToPatch: boolean
+  reason: string
 }
 
 export type JiraTitleDecision =
   | {
-      applicability: "not_applicable";
-      title: string;
-      titleDigest: string;
-      recognizerVersion: string;
-      detectedKeys: [];
-      decisionDigest: string;
+      applicability: "not_applicable"
+      title: string
+      titleDigest: string
+      recognizerVersion: string
+      detectedKeys: []
+      decisionDigest: string
     }
   | {
-      applicability: "required";
-      title: string;
-      titleDigest: string;
-      recognizerVersion: string;
-      detectedKeys: [string, ...string[]];
-      decisionDigest: string;
-    };
+      applicability: "required"
+      title: string
+      titleDigest: string
+      recognizerVersion: string
+      detectedKeys: [string, ...string[]]
+      decisionDigest: string
+    }
 
 export type PassedJiraKeyResolution = {
-  issueKey: string;
-  status: "passed";
-  normalizedIssueArtifactId: string;
-  errorArtifactId?: never;
-};
+  issueKey: string
+  status: "passed"
+  normalizedIssueArtifactId: string
+  errorArtifactId?: never
+}
 
 export type FailedJiraKeyResolution =
   | {
-      issueKey: string;
-      status: "missing" | "unauthorized" | "unavailable" | "malformed";
-      normalizedIssueArtifactId?: never;
-      errorArtifactId: string;
+      issueKey: string
+      status: "missing" | "unauthorized" | "unavailable" | "malformed"
+      normalizedIssueArtifactId?: never
+      errorArtifactId: string
     }
   | {
-      issueKey: string;
-      status: "ambiguous";
-      normalizedIssueArtifactId: string;
-      errorArtifactId: string;
-    };
+      issueKey: string
+      status: "ambiguous"
+      normalizedIssueArtifactId: string
+      errorArtifactId: string
+    }
 
-export type JiraKeyResolution = PassedJiraKeyResolution | FailedJiraKeyResolution;
+export type JiraKeyResolution = PassedJiraKeyResolution | FailedJiraKeyResolution
 
 export type JiraTitleContext =
   | {
-      titleDecisionDigest: string;
-      resolutions: [PassedJiraKeyResolution, ...PassedJiraKeyResolution[]];
-      failedIssueKeys: [];
-      normalizedIssueArtifactIds: [string, ...string[]];
-      resolutionStatus: "passed";
-      contextDigest: string;
+      titleDecisionDigest: string
+      resolutions: [PassedJiraKeyResolution, ...PassedJiraKeyResolution[]]
+      failedIssueKeys: []
+      normalizedIssueArtifactIds: [string, ...string[]]
+      resolutionStatus: "passed"
+      contextDigest: string
     }
   | {
-      titleDecisionDigest: string;
-      resolutions: [JiraKeyResolution, ...JiraKeyResolution[]];
-      failedIssueKeys: [string, ...string[]];
-      normalizedIssueArtifactIds: string[];
-      resolutionStatus: "failed" | "blocked";
-      contextDigest: string;
-    };
+      titleDecisionDigest: string
+      resolutions: [JiraKeyResolution, ...JiraKeyResolution[]]
+      failedIssueKeys: [string, ...string[]]
+      normalizedIssueArtifactIds: string[]
+      resolutionStatus: "failed" | "blocked"
+      contextDigest: string
+    }
 
 export interface JiraNormalizationPolicy {
-  schemaVersion: number;
-  normalizationVersion: string;
-  acceptanceCriteriaFieldIds: string[];
-  acceptanceCriteriaHeadingTokens: string[];
-  headingMatch: "unicode_nfkc_casefold_exact";
-  locale: string;
-  acceptedNodeTypes: Array<"taskItem" | "listItem">;
-  ordering: "configured_fields_then_adf_document_order";
-  trustSource: "cli" | "protected_base" | "package_default";
-  policyDigest: string;
+  schemaVersion: number
+  normalizationVersion: string
+  acceptanceCriteriaFieldIds: string[]
+  acceptanceCriteriaHeadingTokens: string[]
+  headingMatch: "unicode_nfkc_casefold_exact"
+  locale: string
+  acceptedNodeTypes: Array<"taskItem" | "listItem">
+  ordering: "configured_fields_then_adf_document_order"
+  trustSource: "cli" | "protected_base" | "package_default"
+  policyDigest: string
 }
 
 export interface NormalizedCriterion {
-  issueKey: string;
-  jiraIssueId: string;
-  fieldId: string;
-  adfJsonPointer: string;
-  ordinal: number;
-  normalizedText: string;
-  normalizationVersion: string;
-  criterionId: string;
-  criterionDigest: string;
+  issueKey: string
+  jiraIssueId: string
+  fieldId: string
+  adfJsonPointer: string
+  ordinal: number
+  normalizedText: string
+  normalizationVersion: string
+  criterionId: string
+  criterionDigest: string
 }
 
 export interface AmbiguousCriterionGroup {
-  issueKey: string;
-  fieldId: string;
-  adfJsonPointers: string[];
-  rawTextDigests: string[];
-  reason: string;
+  issueKey: string
+  fieldId: string
+  adfJsonPointers: string[]
+  rawTextDigests: string[]
+  reason: string
 }
 
 export interface NormalizedJiraIssue {
-  issueKey: string;
-  jiraIssueId: string;
-  restSchemaVersion: string;
-  adfSchemaVersion: string;
-  normalizationPolicyDigest: string;
-  sourceFieldDigests: Record<string, string>;
-  criteria: NormalizedCriterion[];
-  ambiguities: AmbiguousCriterionGroup[];
-  artifactDigest: string;
+  issueKey: string
+  jiraIssueId: string
+  restSchemaVersion: string
+  adfSchemaVersion: string
+  normalizationPolicyDigest: string
+  sourceFieldDigests: Record<string, string>
+  criteria: NormalizedCriterion[]
+  ambiguities: AmbiguousCriterionGroup[]
+  artifactDigest: string
 }
 
 export interface JiraCriterionCoverage {
-  issueKey: string;
-  criterionId: string;
-  criterionDigest: string;
-  disposition: "satisfied" | "violated" | "ambiguous";
-  evidenceIds: string[];
-  validationAttemptId: string;
-  reason: string;
+  issueKey: string
+  criterionId: string
+  criterionDigest: string
+  disposition: "satisfied" | "violated" | "ambiguous"
+  evidenceIds: string[]
+  validationAttemptId: string
+  reason: string
 }
 
 export interface ReviewDimensionPlanItem {
-  planItemId: string;
-  coverageUnitId: string;
-  policyPackId: string;
-  policyPackVersion: string;
-  policyPackDigest: string;
-  dimensionId: string;
-  applicability: "required" | "not_applicable";
-  applicabilityPredicateId: string;
-  detectorEvidenceIds: string[];
+  planItemId: string
+  coverageUnitId: string
+  policyPackId: string
+  policyPackVersion: string
+  policyPackDigest: string
+  dimensionId: string
+  applicability: "required" | "not_applicable"
+  applicabilityPredicateId: string
+  detectorEvidenceIds: string[]
 }
 
 export interface ReviewDimensionPlan {
-  items: [ReviewDimensionPlanItem, ...ReviewDimensionPlanItem[]];
-  policyResolverDigest: string;
-  planDigest: string;
+  items: [ReviewDimensionPlanItem, ...ReviewDimensionPlanItem[]]
+  policyResolverDigest: string
+  planDigest: string
 }
 
 export interface ChangeCoveragePlan {
-  items: [ChangeCoveragePlanItem, ...ChangeCoveragePlanItem[]];
-  planDigest: string;
+  items: [ChangeCoveragePlanItem, ...ChangeCoveragePlanItem[]]
+  planDigest: string
 }
 
 export type ReviewDimensionResult =
   | {
-      planItemId: string;
-      status: "checked";
-      analysisAttemptId: string;
-      inspectionEvidenceIds: [string, ...string[]];
-      checkResultIds: string[];
-      candidateIds: [string, ...string[]];
-      noFindingReason?: never;
-      dispositionReason: string;
+      planItemId: string
+      status: "checked"
+      analysisAttemptId: string
+      inspectionEvidenceIds: [string, ...string[]]
+      checkResultIds: string[]
+      candidateIds: [string, ...string[]]
+      noFindingReason?: never
+      dispositionReason: string
     }
   | {
-      planItemId: string;
-      status: "checked";
-      analysisAttemptId: string;
-      inspectionEvidenceIds: [string, ...string[]];
-      checkResultIds: string[];
-      candidateIds: [];
-      noFindingReason: string;
-      dispositionReason: string;
+      planItemId: string
+      status: "checked"
+      analysisAttemptId: string
+      inspectionEvidenceIds: [string, ...string[]]
+      checkResultIds: string[]
+      candidateIds: []
+      noFindingReason: string
+      dispositionReason: string
     }
   | {
-      planItemId: string;
-      status: "blocked";
-      analysisAttemptId?: string;
-      inspectionEvidenceIds: string[];
-      checkResultIds: string[];
-      candidateIds: [];
-      noFindingReason?: never;
-      dispositionReason: string;
+      planItemId: string
+      status: "blocked"
+      analysisAttemptId?: string
+      inspectionEvidenceIds: string[]
+      checkResultIds: string[]
+      candidateIds: []
+      noFindingReason?: never
+      dispositionReason: string
     }
   | {
-      planItemId: string;
-      status: "not_applicable";
-      analysisAttemptId?: never;
-      inspectionEvidenceIds: string[];
-      checkResultIds: [];
-      candidateIds: [];
-      noFindingReason?: never;
-      dispositionReason: string;
-    };
+      planItemId: string
+      status: "not_applicable"
+      analysisAttemptId?: never
+      inspectionEvidenceIds: string[]
+      checkResultIds: []
+      candidateIds: []
+      noFindingReason?: never
+      dispositionReason: string
+    }
 
 export type ConventionalFindingComment =
   | {
-      label: "issue";
-      decoration: "blocking" | "non-blocking";
-      subject: string;
-      discussion: string;
+      label: "issue"
+      decoration: "blocking" | "non-blocking"
+      subject: string
+      discussion: string
     }
   | {
-      label: "suggestion";
-      decoration: "non-blocking";
-      subject: string;
-      discussion: string;
-    };
+      label: "suggestion"
+      decoration: "non-blocking"
+      subject: string
+      discussion: string
+    }
 
 export interface BitbucketInlineCoordinate {
-  path: string;
-  from?: number;
-  to?: number;
-  start_from?: number;
-  start_to?: number;
-  diffHunkArtifactId: string;
-  diffDigest: string;
+  path: string
+  from?: number
+  to?: number
+  start_from?: number
+  start_to?: number
+  diffHunkArtifactId: string
+  diffDigest: string
 }
 
 export type PublicationAction =
   | {
-      kind: "inline_create";
-      findingId: string;
-      findingDigest: string;
-      comment: ConventionalFindingComment;
-      coordinate: BitbucketInlineCoordinate;
-      publicationKey: string;
-      payloadDigest: string;
+      kind: "inline_create"
+      findingId: string
+      findingDigest: string
+      comment: ConventionalFindingComment
+      coordinate: BitbucketInlineCoordinate
+      publicationKey: string
+      payloadDigest: string
     }
   | {
-      kind: "top_level_clean_create";
-      body: "Looks good to me — no problems found.";
-      publicationKey: string;
-      payloadDigest: string;
+      kind: "top_level_clean_create"
+      body: "Looks good to me — no problems found."
+      publicationKey: string
+      payloadDigest: string
     }
   | {
-      kind: "reply_create";
-      parentRemoteCommentId: string;
-      supersededFindingId: string;
-      supersededCommentDigest: string;
+      kind: "reply_create"
+      parentRemoteCommentId: string
+      supersededFindingId: string
+      supersededCommentDigest: string
       comment: {
-        label: "issue";
-        decoration: "non-blocking";
-        subject: "Correction to prior review";
-        discussion: string;
-      };
-      publicationKey: string;
-      payloadDigest: string;
-    };
+        label: "issue"
+        decoration: "non-blocking"
+        subject: "Correction to prior review"
+        discussion: string
+      }
+      publicationKey: string
+      payloadDigest: string
+    }
 
 export interface PublicationIntent {
-  destination: { workspace: string; repository: string; pullRequestId: number };
-  headSha: string;
-  titleDigest: string;
-  reviewRevision: number;
-  actions: PublicationAction[];
-  evidenceDigests: string[];
-  intentDigest: string;
+  destination: { workspace: string; repository: string; pullRequestId: number }
+  headSha: string
+  titleDigest: string
+  reviewRevision: number
+  actions: PublicationAction[]
+  evidenceDigests: string[]
+  intentDigest: string
 }
 
 export interface PublicationIdentity {
-  expectedActorUuid: string;
-  markerKeyId: string;
-  bitbucketCredentialHandleId: string;
-  markerKeyHandleId: string;
-  trustSource: "interactive_credential_broker" | "automation_policy_broker";
-  provenanceArtifactId: string;
-  identityDigest: string;
+  expectedActorUuid: string
+  markerKeyId: string
+  bitbucketCredentialHandleId: string
+  markerKeyHandleId: string
+  trustSource: "interactive_credential_broker" | "automation_policy_broker"
+  provenanceArtifactId: string
+  identityDigest: string
 }
 
 export interface InteractiveApproval {
-  authority: "human";
-  destinationDigest: string;
-  headSha: string;
-  titleDigest: string;
-  reviewRevision: number;
-  intentDigest: string;
-  payloadDigests: [string, ...string[]];
-  publicationIdentityDigest: string;
-  nonce: string;
-  expiresAt: string;
-  userProvenanceArtifactId: string;
-  approvalDigest: string;
+  authority: "human"
+  destinationDigest: string
+  headSha: string
+  titleDigest: string
+  reviewRevision: number
+  intentDigest: string
+  payloadDigests: [string, ...string[]]
+  publicationIdentityDigest: string
+  nonce: string
+  expiresAt: string
+  userProvenanceArtifactId: string
+  approvalDigest: string
 }
 
 export interface AutomationPolicyInput {
-  schemaVersion: number;
-  allowedDestinations: Array<{ workspace: string; repository: string }>;
+  schemaVersion: number
+  allowedDestinations: Array<{ workspace: string; repository: string }>
   allowedActions: Array<
     | "bitbucket.pr.comment.inline.issue"
     | "bitbucket.pr.comment.top_level.clean"
     | "bitbucket.pr.comment.reply.correction"
-  >;
-  publicationLeaseProviderId: string;
-  expectedActorUuid: string;
-  markerKeyId: string;
-  protectedBaseRefs: string[];
-  expiresAt?: string;
+  >
+  publicationLeaseProviderId: string
+  expectedActorUuid: string
+  markerKeyId: string
+  protectedBaseRefs: string[]
+  expiresAt?: string
 }
 
 export interface TrustedAutomationPolicy extends AutomationPolicyInput {
-  policyDigest: string;
-  trustArtifactId: string;
-  source: "explicit_cli_path" | "trusted_base_revision";
+  policyDigest: string
+  trustArtifactId: string
+  source: "explicit_cli_path" | "trusted_base_revision"
 }
 
 export interface PublicationLease {
-  key: string;
-  ownerId: string;
-  fencingToken: string;
-  acquiredAt: string;
-  expiresAt: string;
-  providerAttestationArtifactId: string;
+  key: string
+  ownerId: string
+  fencingToken: string
+  acquiredAt: string
+  expiresAt: string
+  providerAttestationArtifactId: string
 }
 
 export interface PublicationLeaseProvider {
-  acquire(key: string, ownerId: string, timeoutMs: number): Promise<PublicationLease>;
-  renew(lease: PublicationLease): Promise<PublicationLease>;
-  isHeld(lease: PublicationLease): Promise<boolean>;
-  release(lease: PublicationLease): Promise<void>;
+  acquire(key: string, ownerId: string, timeoutMs: number): Promise<PublicationLease>
+  renew(lease: PublicationLease): Promise<PublicationLease>
+  isHeld(lease: PublicationLease): Promise<boolean>
+  release(lease: PublicationLease): Promise<void>
 }
 
 export type PublicationActionState =
@@ -877,24 +877,24 @@ export type PublicationActionState =
   | { state: "adopted"; remoteCommentId: string; remoteContentDigest: string }
   | { state: "posted"; remoteCommentId: string; remoteContentDigest: string }
   | { state: "blocked"; reason: string }
-  | { state: "unknown"; requestDigest: string; recoveryRequired: true };
+  | { state: "unknown"; requestDigest: string; recoveryRequired: true }
 
 export interface SignedPublicationMarker {
-  markerVersion: number;
-  publicationKey: string;
-  payloadDigest: string;
-  expectedActorUuid: string;
-  markerKeyId: string;
-  markerMac: string;
+  markerVersion: number
+  publicationKey: string
+  payloadDigest: string
+  expectedActorUuid: string
+  markerKeyId: string
+  markerMac: string
 }
 
-declare const authorizedPublicationBrand: unique symbol;
+declare const authorizedPublicationBrand: unique symbol
 export interface AuthorizedPublication {
-  readonly [authorizedPublicationBrand]: true;
-  authorizationArtifactId: string;
-  publicationIdentityDigest: string;
-  intentDigest: string;
-  replayTokenDigest: string;
+  readonly [authorizedPublicationBrand]: true
+  authorizationArtifactId: string
+  publicationIdentityDigest: string
+  intentDigest: string
+  replayTokenDigest: string
 }
 
 export type CapabilityId =
@@ -902,212 +902,212 @@ export type CapabilityId =
   | "scm.bitbucket.comment.write"
   | "tracker.jira.issue.read"
   | "tracker.jira.document.parse"
-  | "review.presentation";
+  | "review.presentation"
 
 export interface GuidanceBinding {
-  kind: "guidance";
-  capabilityId: CapabilityId;
-  sourceId: string;
-  path: string;
-  digest: string;
-  guidanceSchemaVersion: string;
-  allowedTopics: string[];
-  qualificationArtifactId: string;
+  kind: "guidance"
+  capabilityId: CapabilityId
+  sourceId: string
+  path: string
+  digest: string
+  guidanceSchemaVersion: string
+  allowedTopics: string[]
+  qualificationArtifactId: string
 }
 
 export interface CapabilityProviderManifest {
-  kind: "executable_provider";
-  providerId: string;
-  capabilityId: CapabilityId;
-  capabilityVersion: string;
+  kind: "executable_provider"
+  providerId: string
+  capabilityId: CapabilityId
+  capabilityVersion: string
   adapterProvider: {
-    entrypoint: string;
-    digest: string;
-    operationSchemas: Record<string, object>;
-    declaredPermissions: string[];
-    adapterSchemaVersion: string;
+    entrypoint: string
+    digest: string
+    operationSchemas: Record<string, object>
+    declaredPermissions: string[]
+    adapterSchemaVersion: string
     upstreamContract: {
-      service: string;
-      basePath: string;
-      mediaType?: string;
-      fixtureDigest: string;
-      qualifiedAt: string;
-    };
-  };
-  conformanceArtifactId: string;
-  allowedOperations: string[];
+      service: string
+      basePath: string
+      mediaType?: string
+      fixtureDigest: string
+      qualifiedAt: string
+    }
+  }
+  conformanceArtifactId: string
+  allowedOperations: string[]
 }
 
-export type CapabilityBinding = GuidanceBinding | CapabilityProviderManifest;
+export type CapabilityBinding = GuidanceBinding | CapabilityProviderManifest
 
 export type AdapterError =
   | {
-      kind: "unauthorized" | "forbidden" | "not_found";
-      retryable: false;
-      message: string;
+      kind: "unauthorized" | "forbidden" | "not_found"
+      retryable: false
+      message: string
     }
   | {
-      kind: "rate_limited";
-      retryable: true;
-      retryAfterMs: number;
-      message: string;
+      kind: "rate_limited"
+      retryable: true
+      retryAfterMs: number
+      message: string
     }
   | { kind: "transport" | "server"; retryable: boolean; message: string }
   | {
-      kind: "contract_violation" | "redirect_rejected";
-      retryable: false;
-      message: string;
-    };
+      kind: "contract_violation" | "redirect_rejected"
+      retryable: false
+      message: string
+    }
 
 export interface CredentialHandle {
-  id: string;
-  providerId: string;
-  expiresAt?: string;
+  id: string
+  providerId: string
+  expiresAt?: string
 }
 
 export interface Page<T> {
-  values: T[];
-  nextCursor?: string;
-  complete: boolean;
-  responseSchemaVersion: string;
+  values: T[]
+  nextCursor?: string
+  complete: boolean
+  responseSchemaVersion: string
 }
 
 export interface ProviderAccessRecord {
-  operationId: string;
-  attemptedOrigins: string[];
-  attemptedPaths: string[];
-  credentialHandleIds: string[];
-  startedAt: string;
-  completedAt: string;
+  operationId: string
+  attemptedOrigins: string[]
+  attemptedPaths: string[]
+  credentialHandleIds: string[]
+  startedAt: string
+  completedAt: string
 }
 
 export interface CapabilityCallBase<Permission extends string> {
-  providerId: string;
-  capabilityId: CapabilityId;
-  operationId: string;
-  inputSchemaVersion: string;
-  outputSchemaVersion: string;
-  requiredPermission: Permission;
+  providerId: string
+  capabilityId: CapabilityId
+  operationId: string
+  inputSchemaVersion: string
+  outputSchemaVersion: string
+  requiredPermission: Permission
 }
 
 export interface CapabilityInvocationMetadata<Permission extends string> {
-  deadlineMs: number;
-  signal: AbortSignal;
-  allowedOrigins: string[];
-  permission: Permission;
+  deadlineMs: number
+  signal: AbortSignal
+  allowedOrigins: string[]
+  permission: Permission
 }
 
 export type CapabilityCall<Input, Output, Permission extends string = string> =
   | (CapabilityCallBase<Permission> & {
-      credentialRequirement: "required";
+      credentialRequirement: "required"
       invoke(
         input: Input,
         metadata: CapabilityInvocationMetadata<Permission> & {
-          credential: CredentialHandle;
+          credential: CredentialHandle
         }
-      ): Promise<Output | AdapterError>;
+      ): Promise<Output | AdapterError>
     })
   | (CapabilityCallBase<Permission> & {
-      credentialRequirement: "none";
+      credentialRequirement: "none"
       invoke(
         input: Input,
         metadata: CapabilityInvocationMetadata<Permission> & {
-          credential?: never;
+          credential?: never
         }
-      ): Promise<Output | AdapterError>;
-    });
+      ): Promise<Output | AdapterError>
+    })
 
-export type ModelRole = "coordinator" | "intent_reader" | "risk_analyzer" | "finding_verifier";
+export type ModelRole = "coordinator" | "intent_reader" | "risk_analyzer" | "finding_verifier"
 
 export interface ModelBinding {
-  agentId: string;
-  providerId: string;
-  modelId: string;
-  variant?: string;
-  reasoningEffort?: string;
-  optionsProfileDigest?: string;
-  profileDigest: string;
+  agentId: string
+  providerId: string
+  modelId: string
+  variant?: string
+  reasoningEffort?: string
+  optionsProfileDigest?: string
+  profileDigest: string
 }
 
 export interface BindingAttestation {
-  source: "host_runtime" | "session_configuration" | "response_metadata";
-  agentId: string;
-  providerId: string;
-  modelId: string;
-  variant?: string;
-  optionsProfileDigest?: string;
-  sessionId: string;
-  hostVersion: string;
-  sdkVersion: string;
-  protocolVersion: string;
-  observedAt: string;
-  observableFields: string[];
-  unobservableFields: string[];
-  digest: string;
+  source: "host_runtime" | "session_configuration" | "response_metadata"
+  agentId: string
+  providerId: string
+  modelId: string
+  variant?: string
+  optionsProfileDigest?: string
+  sessionId: string
+  hostVersion: string
+  sdkVersion: string
+  protocolVersion: string
+  observedAt: string
+  observableFields: string[]
+  unobservableFields: string[]
+  digest: string
 }
 
 export interface ModelPreflight {
-  status: "passed" | "blocked";
-  bindingAttestations: BindingAttestation[];
-  harnessVersion: string;
-  sdkProtocolVersion: string;
-  policyDigest: string;
-  errors: string[];
+  status: "passed" | "blocked"
+  bindingAttestations: BindingAttestation[]
+  harnessVersion: string
+  sdkProtocolVersion: string
+  policyDigest: string
+  errors: string[]
 }
 
 export interface ModelAttempt<T> {
-  id: string;
-  output: T;
-  requestedBinding: ModelBinding;
-  requestedBindingDigest: string;
-  orderedInputArtifactIds: [string, ...string[]];
-  contextSelectionManifestDigest: string;
-  before: BindingAttestation;
-  response?: BindingAttestation;
-  after: BindingAttestation;
+  id: string
+  output: T
+  requestedBinding: ModelBinding
+  requestedBindingDigest: string
+  orderedInputArtifactIds: [string, ...string[]]
+  contextSelectionManifestDigest: string
+  before: BindingAttestation
+  response?: BindingAttestation
+  after: BindingAttestation
   actual: {
-    agentId: string;
-    providerId: string;
-    modelId: string;
-    variant?: string;
-    requestedOptionsProfileDigest?: string;
-    responseObservedOptionsProfileDigest?: string;
-    sessionId: string;
-    messageId: string;
-    observationAuthority: "session" | "response";
-  };
+    agentId: string
+    providerId: string
+    modelId: string
+    variant?: string
+    requestedOptionsProfileDigest?: string
+    responseObservedOptionsProfileDigest?: string
+    sessionId: string
+    messageId: string
+    observationAuthority: "session" | "response"
+  }
 }
 
 export interface HarnessModelRunner {
   preflight(plan: {
-    requiredRoles: ModelRole[];
-    bindings: Partial<Record<ModelRole, ModelBinding>>;
-  }): Promise<ModelPreflight>;
+    requiredRoles: ModelRole[]
+    bindings: Partial<Record<ModelRole, ModelBinding>>
+  }): Promise<ModelPreflight>
   invoke<T>(request: {
-    runId: string;
-    stepId: string;
-    attempt: number;
-    role: ModelRole;
-    binding: ModelBinding;
-    inputArtifactIds: [string, ...string[]];
-    contextSelectionManifestDigest: string;
-    jsonSchema: object;
-  }): Promise<ModelAttempt<T>>;
+    runId: string
+    stepId: string
+    attempt: number
+    role: ModelRole
+    binding: ModelBinding
+    inputArtifactIds: [string, ...string[]]
+    contextSelectionManifestDigest: string
+    jsonSchema: object
+  }): Promise<ModelAttempt<T>>
 }
 
 export interface FeedbackEnvelope {
-  stepId: string;
-  subcheckId: string;
-  role: ModelRole;
-  attempt: number;
-  attemptEpoch: number;
-  rejectedAttemptId: string;
-  effectiveInputDigest: string;
-  outputFingerprint: string;
-  rejectionKind: "correctable_output" | "evidence_gap" | "deterministic_blocker";
-  violatedInvariantIds: string[];
-  missingEvidenceIds: string[];
-  allowedNextAction: "retry_same_step" | "request_evidence" | "blocked";
+  stepId: string
+  subcheckId: string
+  role: ModelRole
+  attempt: number
+  attemptEpoch: number
+  rejectedAttemptId: string
+  effectiveInputDigest: string
+  outputFingerprint: string
+  rejectionKind: "correctable_output" | "evidence_gap" | "deterministic_blocker"
+  violatedInvariantIds: string[]
+  missingEvidenceIds: string[]
+  allowedNextAction: "retry_same_step" | "request_evidence" | "blocked"
 }
 ```
 
@@ -1119,12 +1119,12 @@ Every digest in this specification uses a single package-owned `CanonicalDigest`
 
 ```ts
 interface DigestEnvelope {
-  algorithm: "sha256";
-  canonicalization: "jcs-rfc8785" | "utf8-lf" | "raw-bytes";
-  domain: string;
-  schemaVersion: number;
-  projectionId: string;
-  value: unknown;
+  algorithm: "sha256"
+  canonicalization: "jcs-rfc8785" | "utf8-lf" | "raw-bytes"
+  domain: string
+  schemaVersion: number
+  projectionId: string
+  value: unknown
 }
 ```
 
@@ -1211,50 +1211,50 @@ The workflow must not use model-defined phrases such as “risk-bearing change�
 
 ```ts
 interface ChangeCoveragePlanItem {
-  unitId: string;
-  unitKind: "hunk" | "binary" | "rename" | "deletion";
-  path: string;
-  plannedDisposition: "inspect" | "exclude" | "unsupported";
-  planReason: string;
-  classifierOrPolicyId?: string;
-  contextArtifactIds: string[];
-  planDigest: string;
+  unitId: string
+  unitKind: "hunk" | "binary" | "rename" | "deletion"
+  path: string
+  plannedDisposition: "inspect" | "exclude" | "unsupported"
+  planReason: string
+  classifierOrPolicyId?: string
+  contextArtifactIds: string[]
+  planDigest: string
 }
 
 type ChangeInspectionResult =
   | {
-      unitId: string;
-      planDigest: string;
-      disposition: "inspected";
-      analysisAttemptId: string;
-      inspectionEvidenceIds: [string, ...string[]];
-      candidateIds: [string, ...string[]];
-      noFindingReason?: never;
-      dispositionReason: string;
-      limitations: string[];
+      unitId: string
+      planDigest: string
+      disposition: "inspected"
+      analysisAttemptId: string
+      inspectionEvidenceIds: [string, ...string[]]
+      candidateIds: [string, ...string[]]
+      noFindingReason?: never
+      dispositionReason: string
+      limitations: string[]
     }
   | {
-      unitId: string;
-      planDigest: string;
-      disposition: "inspected";
-      analysisAttemptId: string;
-      inspectionEvidenceIds: [string, ...string[]];
-      candidateIds: [];
-      noFindingReason: string;
-      dispositionReason: string;
-      limitations: string[];
+      unitId: string
+      planDigest: string
+      disposition: "inspected"
+      analysisAttemptId: string
+      inspectionEvidenceIds: [string, ...string[]]
+      candidateIds: []
+      noFindingReason: string
+      dispositionReason: string
+      limitations: string[]
     }
   | {
-      unitId: string;
-      planDigest: string;
-      disposition: "excluded" | "unsupported";
-      analysisAttemptId?: never;
-      inspectionEvidenceIds: string[];
-      candidateIds: [];
-      noFindingReason?: never;
-      dispositionReason: string;
-      limitations: string[];
-    };
+      unitId: string
+      planDigest: string
+      disposition: "excluded" | "unsupported"
+      analysisAttemptId?: never
+      inspectionEvidenceIds: string[]
+      candidateIds: []
+      noFindingReason?: never
+      dispositionReason: string
+      limitations: string[]
+    }
 ```
 
 `inspected` requires nonempty changed/context evidence, the analysis attempt that received the unit, and exactly one of nonempty candidate IDs or a concrete no-finding disposition. Results cannot change the stage-3 plan or reuse evidence from another unit. `excluded` requires the compiled classifier/policy ID from its plan rather than free text alone. Generated, vendored, binary, rename, deletion, or intentionally excluded units still receive a recorded plan and result. An unsupported behavior-bearing unit blocks completion/publication; a policy-approved non-executable unsupported unit may produce only a visibly partial local review. A zero-finding partial review must say “no verified findings within inspected coverage,” never imply the whole change is clean. Reconcile/finalize reject every missing, duplicate, cross-wired, or plan-digest-mismatched result.
@@ -1279,17 +1279,17 @@ Minimum event contract:
 
 ```ts
 interface RunEvent {
-  schemaVersion: number;
-  workflowVersion: string;
-  runId: string;
-  sequence: number;
-  reviewRevision: number;
-  stepId: string;
-  subcheckId?: string;
-  planItemId?: string;
-  attempt: number;
-  attemptEpoch: number;
-  fencingToken: string;
+  schemaVersion: number
+  workflowVersion: string
+  runId: string
+  sequence: number
+  reviewRevision: number
+  stepId: string
+  subcheckId?: string
+  planItemId?: string
+  attempt: number
+  attemptEpoch: number
+  fencingToken: string
   type:
     | "bootstrap_planned"
     | "automation_policy_loaded"
@@ -1331,14 +1331,14 @@ interface RunEvent {
     | "publication_comment_blocked"
     | "publication_completed"
     | "publication_partial"
-    | "publication_failed";
-  timestamp: string;
-  payloadArtifactId?: string;
-  artifactIds: string[];
-  payloadDigest: string;
-  previousEventDigest: string;
-  eventDigest: string;
-  validationErrors?: string[];
+    | "publication_failed"
+  timestamp: string
+  payloadArtifactId?: string
+  artifactIds: string[]
+  payloadDigest: string
+  previousEventDigest: string
+  eventDigest: string
+  validationErrors?: string[]
 }
 ```
 
@@ -1399,97 +1399,97 @@ Discovered commands are data. They do not execute until the command policy appro
 
 ```ts
 export interface SnapshotFile {
-  path: string;
-  contentArtifactId: string;
-  contentDigest: string;
-  mode: number;
-  classification: "source" | "test" | "configuration" | "generated" | "vendored" | "binary";
+  path: string
+  contentArtifactId: string
+  contentDigest: string
+  mode: number
+  classification: "source" | "test" | "configuration" | "generated" | "vendored" | "binary"
 }
 
 export interface RepositorySnapshot {
-  scopeDigest: string;
-  rootArtifactId: string;
-  files: SnapshotFile[];
+  scopeDigest: string
+  rootArtifactId: string
+  files: SnapshotFile[]
 }
 
 export interface Detection {
-  detectorId: string;
-  kind: "language" | "framework" | "build" | "test" | "package" | "generated";
-  value: string;
-  evidenceIds: [string, ...string[]];
+  detectorId: string
+  kind: "language" | "framework" | "build" | "test" | "package" | "generated"
+  value: string
+  evidenceIds: [string, ...string[]]
 }
 
 export interface RepositoryProfile {
-  scopeDigest: string;
-  detections: Detection[];
-  packageRoots: string[];
-  instructionEvidenceIds: string[];
-  profileDigest: string;
+  scopeDigest: string
+  detections: Detection[]
+  packageRoots: string[]
+  instructionEvidenceIds: string[]
+  profileDigest: string
 }
 
 export interface ChangedSymbol {
-  symbolId: string;
-  location: SourceLocation;
-  hunkArtifactIds: [string, ...string[]];
+  symbolId: string
+  location: SourceLocation
+  hunkArtifactIds: [string, ...string[]]
 }
 
 export interface ContextRequirement {
-  requirementId: string;
-  evidenceKind: Evidence["kind"];
-  minimumCardinality: number;
-  closure: "none" | "callers" | "configuration" | "tests" | "callers_configuration_tests";
-  mandatory: boolean;
+  requirementId: string
+  evidenceKind: Evidence["kind"]
+  minimumCardinality: number
+  closure: "none" | "callers" | "configuration" | "tests" | "callers_configuration_tests"
+  mandatory: boolean
 }
 
 export interface ContextBudget {
-  maxFiles: number;
-  maxBytes: number;
+  maxFiles: number
+  maxBytes: number
 }
 
 export interface ContextBundle {
-  changeId: string;
-  orderedEvidenceIds: [string, ...string[]];
-  omittedEvidence: Array<{ candidateId: string; reason: string }>;
-  bundleDigest: string;
+  changeId: string
+  orderedEvidenceIds: [string, ...string[]]
+  omittedEvidence: Array<{ candidateId: string; reason: string }>
+  bundleDigest: string
 }
 
 export interface ContextSelectionManifest {
-  scopeDigest: string;
-  changeId: string;
-  requirementIds: string[];
-  consideredCandidateIds: string[];
-  orderedInputArtifactIds: [string, ...string[]];
-  omitted: Array<{ candidateId: string; reason: string }>;
-  truncationBlocks: Array<{ requirementId: string; reason: string }>;
-  committedSourceSequences: number[];
-  manifestDigest: string;
+  scopeDigest: string
+  changeId: string
+  requirementIds: string[]
+  consideredCandidateIds: string[]
+  orderedInputArtifactIds: [string, ...string[]]
+  omitted: Array<{ candidateId: string; reason: string }>
+  truncationBlocks: Array<{ requirementId: string; reason: string }>
+  committedSourceSequences: number[]
+  manifestDigest: string
 }
 
 export interface ChangeIndex {
-  scopeDigest: string;
-  changedSymbols: ChangedSymbol[];
-  changedPaths: string[];
+  scopeDigest: string
+  changedSymbols: ChangedSymbol[]
+  changedPaths: string[]
 }
 
 export interface ProposedCheck {
-  id: string;
-  purpose: string;
-  command: CommandRequest;
-  provenanceEvidenceIds: [string, ...string[]];
+  id: string
+  purpose: string
+  command: CommandRequest
+  provenanceEvidenceIds: [string, ...string[]]
 }
 
 export interface RepositoryDetector {
-  id: string;
-  detect(snapshot: RepositorySnapshot): Promise<Detection[]>;
+  id: string
+  detect(snapshot: RepositorySnapshot): Promise<Detection[]>
 }
 
 export interface ContextResolver {
-  supports(profile: RepositoryProfile, path: string): boolean;
-  resolve(change: ChangedSymbol, budget: ContextBudget): Promise<ContextBundle>;
+  supports(profile: RepositoryProfile, path: string): boolean
+  resolve(change: ChangedSymbol, budget: ContextBudget): Promise<ContextBundle>
 }
 
 export interface CheckProvider {
-  discover(profile: RepositoryProfile, changes: ChangeIndex): Promise<ProposedCheck[]>;
+  discover(profile: RepositoryProfile, changes: ChangeIndex): Promise<ProposedCheck[]>
 }
 ```
 

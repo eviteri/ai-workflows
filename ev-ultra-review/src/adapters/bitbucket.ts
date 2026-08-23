@@ -1,32 +1,32 @@
-import { ScopedHttpTransport, type AdapterError } from "./http.js";
+import { ScopedHttpTransport, type AdapterError } from "./http.js"
 
 export interface BitbucketPr {
-  workspace: string;
-  repository: string;
-  id: number;
-  title: string;
-  state: string;
-  authorUuid: string;
-  baseSha: string;
-  headSha: string;
-  diff: string;
+  workspace: string
+  repository: string
+  id: number
+  title: string
+  state: string
+  authorUuid: string
+  baseSha: string
+  headSha: string
+  diff: string
 }
 
 const error = (value: Response | AdapterError): value is AdapterError =>
-  !(value instanceof Response);
+  !(value instanceof Response)
 
 export class BitbucketAdapter {
-  private readonly transport: ScopedHttpTransport;
+  private readonly transport: ScopedHttpTransport
 
   constructor(
     private readonly credential: string,
     baseOrigin = "https://api.bitbucket.org"
   ) {
-    this.transport = new ScopedHttpTransport(new Set([baseOrigin]));
-    this.origin = baseOrigin;
+    this.transport = new ScopedHttpTransport(new Set([baseOrigin]))
+    this.origin = baseOrigin
   }
 
-  private readonly origin: string;
+  private readonly origin: string
 
   async readPr(
     workspace: string,
@@ -34,29 +34,29 @@ export class BitbucketAdapter {
     id: number,
     signal?: AbortSignal
   ): Promise<BitbucketPr | AdapterError> {
-    const base = `${this.origin}/2.0/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repository)}/pullrequests/${id}`;
-    const init = { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) };
-    const metadata = await this.transport.request(new URL(base), init, this.credential);
+    const base = `${this.origin}/2.0/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repository)}/pullrequests/${id}`
+    const init = { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) }
+    const metadata = await this.transport.request(new URL(base), init, this.credential)
 
     if (error(metadata)) {
-      return metadata;
+      return metadata
     }
 
     const value = (await metadata.json()) as {
-      title?: string;
-      state?: string;
-      author?: { uuid?: string };
-      source?: { commit?: { hash?: string } };
-      destination?: { commit?: { hash?: string } };
-    };
+      title?: string
+      state?: string
+      author?: { uuid?: string }
+      source?: { commit?: { hash?: string } }
+      destination?: { commit?: { hash?: string } }
+    }
     const diffResponse = await this.transport.request(
       new URL(`${base}/diff`),
       { headers: { Accept: "text/plain" }, ...(signal ? { signal } : {}) },
       this.credential
-    );
+    )
 
     if (error(diffResponse)) {
-      return diffResponse;
+      return diffResponse
     }
 
     if (!value.title || !value.source?.commit?.hash || !value.destination?.commit?.hash) {
@@ -64,7 +64,7 @@ export class BitbucketAdapter {
         kind: "contract_violation",
         retryable: false,
         message: "Bitbucket PR response omitted immutable identity fields"
-      };
+      }
     }
 
     return {
@@ -77,7 +77,7 @@ export class BitbucketAdapter {
       baseSha: value.destination.commit.hash,
       headSha: value.source.commit.hash,
       diff: await diffResponse.text()
-    };
+    }
   }
 
   async comments(
@@ -87,24 +87,24 @@ export class BitbucketAdapter {
   ): Promise<Array<{ id: number; actorUuid: string; body: string }> | AdapterError> {
     let url: URL | undefined = new URL(
       `${this.origin}/2.0/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repository)}/pullrequests/${id}/comments`
-    );
-    const result: Array<{ id: number; actorUuid: string; body: string }> = [];
+    )
+    const result: Array<{ id: number; actorUuid: string; body: string }> = []
 
     while (url) {
       const response = await this.transport.request(
         url,
         { headers: { Accept: "application/json" } },
         this.credential
-      );
+      )
 
       if (error(response)) {
-        return response;
+        return response
       }
 
       const page = (await response.json()) as {
-        values?: Array<{ id?: number; user?: { uuid?: string }; content?: { raw?: string } }>;
-        next?: string;
-      };
+        values?: Array<{ id?: number; user?: { uuid?: string }; content?: { raw?: string } }>
+        next?: string
+      }
 
       for (const item of page.values ?? []) {
         if (item.id !== undefined) {
@@ -112,14 +112,14 @@ export class BitbucketAdapter {
             id: item.id,
             actorUuid: item.user?.uuid ?? "",
             body: item.content?.raw ?? ""
-          });
+          })
         }
       }
 
-      url = page.next ? new URL(page.next) : undefined;
+      url = page.next ? new URL(page.next) : undefined
     }
 
-    return result;
+    return result
   }
 
   async createComment(
@@ -139,26 +139,26 @@ export class BitbucketAdapter {
         body: JSON.stringify({ content: { raw: body }, ...(inline ? { inline } : {}) })
       },
       this.credential
-    );
+    )
 
     if (error(response)) {
-      return response;
+      return response
     }
 
     const value = (await response.json()) as {
-      id?: number;
-      user?: { uuid?: string };
-      content?: { raw?: string };
-    };
+      id?: number
+      user?: { uuid?: string }
+      content?: { raw?: string }
+    }
 
     if (value.id === undefined) {
       return {
         kind: "contract_violation",
         retryable: false,
         message: "Bitbucket write response omitted comment ID"
-      };
+      }
     }
 
-    return { id: value.id, actorUuid: value.user?.uuid ?? "", body: value.content?.raw ?? body };
+    return { id: value.id, actorUuid: value.user?.uuid ?? "", body: value.content?.raw ?? body }
   }
 }

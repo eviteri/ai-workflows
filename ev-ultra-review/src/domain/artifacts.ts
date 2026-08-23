@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod"
 
 export const sourceLocationSchema = z
   .object({
@@ -10,9 +10,9 @@ export const sourceLocationSchema = z
       z.object({ kind: z.literal("working_tree"), scopeDigest: z.string().length(64) })
     ])
   })
-  .strict();
+  .strict()
 
-export type SourceLocation = z.infer<typeof sourceLocationSchema>;
+export type SourceLocation = z.infer<typeof sourceLocationSchema>
 
 export const evidenceSchema = z
   .object({
@@ -38,9 +38,9 @@ export const evidenceSchema = z
     schemaVersion: z.number().int().positive(),
     location: sourceLocationSchema.optional()
   })
-  .strict();
+  .strict()
 
-export type Evidence = z.infer<typeof evidenceSchema>;
+export type Evidence = z.infer<typeof evidenceSchema>
 
 export const candidateFindingSchema = z
   .object({
@@ -53,9 +53,9 @@ export const candidateFindingSchema = z
     proposedSeverity: z.enum(["critical", "major", "minor"]),
     evidenceIds: z.array(z.string()).min(2)
   })
-  .strict();
+  .strict()
 
-export type CandidateFinding = z.infer<typeof candidateFindingSchema>;
+export type CandidateFinding = z.infer<typeof candidateFindingSchema>
 
 export const verifiedFindingSchema = candidateFindingSchema
   .extend({
@@ -66,40 +66,40 @@ export const verifiedFindingSchema = candidateFindingSchema
     remediationDirection: z.string().min(1),
     blocking: z.boolean().default(false)
   })
-  .strict();
+  .strict()
 
-export type VerifiedFinding = z.infer<typeof verifiedFindingSchema>;
+export type VerifiedFinding = z.infer<typeof verifiedFindingSchema>
 
 export interface Artifact<T = unknown> {
-  artifactId: string;
-  schemaVersion: number;
-  kind: string;
-  value: T;
-  digest: string;
+  artifactId: string
+  schemaVersion: number
+  kind: string
+  value: T
+  digest: string
 }
 
 export interface CoverageUnit {
-  unitId: string;
-  unitKind: "hunk" | "binary" | "rename" | "deletion";
-  path: string;
-  disposition: "inspect" | "exclude" | "unsupported";
-  reason: string;
-  evidenceIds: string[];
+  unitId: string
+  unitKind: "hunk" | "binary" | "rename" | "deletion"
+  path: string
+  disposition: "inspect" | "exclude" | "unsupported"
+  reason: string
+  evidenceIds: string[]
 }
 
 export interface DimensionPlanItem {
-  planItemId: string;
-  coverageUnitId: string;
-  policyPackId: string;
-  dimensionId: string;
-  applicability: "required" | "not_applicable";
-  evidenceIds: string[];
+  planItemId: string
+  coverageUnitId: string
+  policyPackId: string
+  dimensionId: string
+  applicability: "required" | "not_applicable"
+  evidenceIds: string[]
 }
 
 export interface DimensionResult {
-  planItemId: string;
-  status: "checked" | "blocked" | "not_applicable";
-  evidenceIds: string[];
-  candidateIds: string[];
-  reason: string;
+  planItemId: string
+  status: "checked" | "blocked" | "not_applicable"
+  evidenceIds: string[]
+  candidateIds: string[]
+  reason: string
 }

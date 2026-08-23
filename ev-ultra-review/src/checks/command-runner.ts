@@ -1,49 +1,49 @@
-import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { createHash } from "node:crypto"
+import { realpath } from "node:fs/promises"
 
 export interface CommandRequest {
-  id: string;
-  executable: string;
-  executableDigest: string;
-  argv: [string, ...string[]];
-  shell: false;
-  cwd: string;
-  environment: Record<string, string>;
-  readRoots: string[];
-  writeRoots: string[];
-  networkOrigins: string[];
-  definitionSource: "cli" | "protected_base" | "pr_head_proposal";
-  policyDigest: string;
-  requestDigest: string;
+  id: string
+  executable: string
+  executableDigest: string
+  argv: [string, ...string[]]
+  shell: false
+  cwd: string
+  environment: Record<string, string>
+  readRoots: string[]
+  writeRoots: string[]
+  networkOrigins: string[]
+  definitionSource: "cli" | "protected_base" | "pr_head_proposal"
+  policyDigest: string
+  requestDigest: string
 }
 
 export interface CommandPolicy {
-  allowedExecutables: Record<string, string[]>;
-  allowedEnvironmentKeys: string[];
-  allowedReadRoots: string[];
-  allowedWriteRoots: string[];
-  timeoutMs: number;
-  maxOutputBytes: number;
-  qualifiedSandbox: boolean;
+  allowedExecutables: Record<string, string[]>
+  allowedEnvironmentKeys: string[]
+  allowedReadRoots: string[]
+  allowedWriteRoots: string[]
+  timeoutMs: number
+  maxOutputBytes: number
+  qualifiedSandbox: boolean
 }
 
 export interface CheckResult {
-  status: "passed" | "failed" | "blocked";
-  exitCode?: number;
-  output: string;
-  reason: string;
+  status: "passed" | "failed" | "blocked"
+  exitCode?: number
+  output: string
+  reason: string
 }
 
 export interface QualifiedSandboxExecutor {
-  readonly qualificationArtifactId: string;
-  execute(request: CommandRequest, policy: CommandPolicy): Promise<CheckResult>;
+  readonly qualificationArtifactId: string
+  execute(request: CommandRequest, policy: CommandPolicy): Promise<CheckResult>
 }
 
 export const executableDigest = async (executable: string): Promise<string> => {
-  const bytes = await import("node:fs/promises").then(({ readFile }) => readFile(executable));
+  const bytes = await import("node:fs/promises").then(({ readFile }) => readFile(executable))
 
-  return createHash("sha256").update(bytes).digest("hex");
-};
+  return createHash("sha256").update(bytes).digest("hex")
+}
 
 export class CommandRunner {
   constructor(private readonly sandbox?: QualifiedSandboxExecutor) {}
@@ -54,21 +54,21 @@ export class CommandRunner {
         status: "blocked",
         output: "",
         reason: "No qualified OS/process sandbox is configured."
-      };
+      }
     }
 
     if (request.shell !== false || request.argv.some((arg) => /[\n\r\0]/.test(arg))) {
-      return { status: "blocked", output: "", reason: "Unsafe argv request." };
+      return { status: "blocked", output: "", reason: "Unsafe argv request." }
     }
 
-    const executable = await realpath(request.executable);
-    const digest = await executableDigest(executable);
+    const executable = await realpath(request.executable)
+    const digest = await executableDigest(executable)
 
     if (
       digest !== request.executableDigest ||
       !policy.allowedExecutables[executable]?.includes(digest)
     ) {
-      return { status: "blocked", output: "", reason: "Executable is not allowlisted by digest." };
+      return { status: "blocked", output: "", reason: "Executable is not allowlisted by digest." }
     }
 
     if (
@@ -78,9 +78,9 @@ export class CommandRunner {
         status: "blocked",
         output: "",
         reason: "Environment contains a non-allowlisted key."
-      };
+      }
     }
 
-    return this.sandbox.execute({ ...request, executable }, policy);
+    return this.sandbox.execute({ ...request, executable }, policy)
   }
 }

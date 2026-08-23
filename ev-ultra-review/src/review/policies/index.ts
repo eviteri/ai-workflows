@@ -1,6 +1,6 @@
-import { canonicalDigest } from "../../security/canonical-digest.js";
-import type { CoverageUnit, DimensionPlanItem } from "../../domain/artifacts.js";
-import type { RepositoryProfile } from "../../context/repository-profiler.js";
+import { canonicalDigest } from "../../security/canonical-digest.js"
+import type { CoverageUnit, DimensionPlanItem } from "../../domain/artifacts.js"
+import type { RepositoryProfile } from "../../context/repository-profiler.js"
 
 export const BASELINE_DIMENSIONS = [
   "correctness_resilience",
@@ -11,7 +11,7 @@ export const BASELINE_DIMENSIONS = [
   "tests_contracts",
   "dependencies_supply_chain",
   "performance_resources"
-] as const;
+] as const
 const specialized: Record<string, readonly string[]> = {
   frontend: [
     "semantic_accessibility",
@@ -48,39 +48,39 @@ const specialized: Record<string, readonly string[]> = {
     "retention_rollback"
   ],
   dependencies: ["manifest_lock_consistency", "version_provenance", "transitive_unused"]
-};
+}
 
 const packsFor = (unit: CoverageUnit, profile: RepositoryProfile): string[] => {
-  const result = ["baseline"];
-  const path = unit.path.toLowerCase();
-  const values = profile.detections.map((item) => item.value);
+  const result = ["baseline"]
+  const path = unit.path.toLowerCase()
+  const values = profile.detections.map((item) => item.value)
 
   if (/\.(tsx?|jsx?|vue|svelte|html|css)$/.test(path)) {
-    result.push("frontend");
+    result.push("frontend")
   }
 
   if (path.endsWith(".java") || values.includes("java")) {
-    result.push("java");
+    result.push("java")
   }
 
   if (/(controller|route|api|openapi|graphql)/.test(path)) {
-    result.push("api");
+    result.push("api")
   }
 
   if (/\.(kt|swift)$/.test(path) || /(android|ios|mobile)/.test(path)) {
-    result.push("mobile");
+    result.push("mobile")
   }
 
   if (/\.(sql)$/.test(path) || /(migration|repository|dao|database)/.test(path)) {
-    result.push("data");
+    result.push("data")
   }
 
   if (/(package(-lock)?\.json|pom\.xml|build\.gradle|go\.mod|requirements|pyproject)/.test(path)) {
-    result.push("dependencies");
+    result.push("dependencies")
   }
 
-  return [...new Set(result)];
-};
+  return [...new Set(result)]
+}
 
 export const resolveDimensionPlan = (
   units: CoverageUnit[],
@@ -102,7 +102,7 @@ export const resolveDimensionPlan = (
         evidenceIds: unit.evidenceIds
       }))
     )
-  );
+  )
 
-  return { items, planDigest: canonicalDigest.json("ev.dimension-plan.v1", items) };
-};
+  return { items, planDigest: canonicalDigest.json("ev.dimension-plan.v1", items) }
+}

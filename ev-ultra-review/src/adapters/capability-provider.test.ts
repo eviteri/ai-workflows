@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { resolveCapability, type CapabilityProviderManifest } from "./capability-provider.js";
+import { describe, expect, it } from "vitest"
+import { resolveCapability, type CapabilityProviderManifest } from "./capability-provider.js"
 
 const provider = (id: string): CapabilityProviderManifest => ({
   kind: "executable_provider",
@@ -21,15 +21,15 @@ const provider = (id: string): CapabilityProviderManifest => ({
   },
   conformanceArtifactId: "c",
   allowedOperations: ["readPr"]
-});
+})
 
 describe("capability resolution", () => {
   it("rejects third-party executables and ambiguity", () => {
     expect(() => resolveCapability("scm.bitbucket.pr.read", [provider("third-party")])).toThrow(
       /third-party/
-    );
+    )
     expect(() =>
       resolveCapability("scm.bitbucket.pr.read", [provider("ev-core-a"), provider("ev-core-b")])
-    ).toThrow(/Ambiguous/);
-  });
-});
+    ).toThrow(/Ambiguous/)
+  })
+})

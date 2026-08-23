@@ -1,8 +1,8 @@
 export interface HookInput {
-  hookEventName?: string;
-  toolName?: string;
-  toolArgs?: Record<string, unknown>;
-  cwd?: string;
+  hookEventName?: string
+  toolName?: string
+  toolArgs?: Record<string, unknown>
+  cwd?: string
 }
 
 const allowedCoordinatorTools = new Set([
@@ -10,16 +10,16 @@ const allowedCoordinatorTools = new Set([
   "ev_review_inspect",
   "ev_review_preview",
   "ev_review_challenge"
-]);
+])
 
 export const handleHook = (
   input: HookInput
 ): {
-  permissionDecision?: "allow" | "deny";
-  permissionDecisionReason?: string;
+  permissionDecision?: "allow" | "deny"
+  permissionDecisionReason?: string
 } => {
   if (input.hookEventName !== "preToolUse") {
-    return {};
+    return {}
   }
 
   if (!input.toolName || !allowedCoordinatorTools.has(input.toolName)) {
@@ -27,10 +27,10 @@ export const handleHook = (
       permissionDecision: "deny",
       permissionDecisionReason:
         "EV reviewer sessions deny every tool outside the application-owned allowlist."
-    };
+    }
   }
 
-  const args = input.toolArgs ?? {};
+  const args = input.toolArgs ?? {}
   const forbidden = [
     "publishMode",
     "automationPolicy",
@@ -38,25 +38,25 @@ export const handleHook = (
     "credential",
     "payload",
     "destination"
-  ];
+  ]
 
   if (forbidden.some((key) => key in args)) {
     return {
       permissionDecision: "deny",
       permissionDecisionReason:
         "Model-callable review tools cannot carry publication authority or payload fields."
-    };
+    }
   }
 
-  return { permissionDecision: "allow" };
-};
+  return { permissionDecision: "allow" }
+}
 
 export const main = async (): Promise<void> => {
-  let body = "";
+  let body = ""
 
   for await (const chunk of process.stdin) {
-    body += String(chunk);
+    body += String(chunk)
   }
 
-  process.stdout.write(`${JSON.stringify(handleHook(JSON.parse(body) as HookInput))}\n`);
-};
+  process.stdout.write(`${JSON.stringify(handleHook(JSON.parse(body) as HookInput))}\n`)
+}

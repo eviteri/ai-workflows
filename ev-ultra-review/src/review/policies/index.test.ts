@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { resolveDimensionPlan } from "./index.js";
+import { describe, expect, it } from "vitest"
+import { resolveDimensionPlan } from "./index.js"
 const profile = {
   scopeDigest: "s",
   detections: [
@@ -9,7 +9,7 @@ const profile = {
   instructionEvidenceIds: [],
   commands: [],
   profileDigest: "p"
-};
+}
 
 describe("review policy resolver", () => {
   it("activates overlapping Java API data and dependency packs", () => {
@@ -20,13 +20,13 @@ describe("review policy resolver", () => {
       disposition: "inspect" as const,
       reason: "change",
       evidenceIds: ["e"]
-    };
+    }
     const packs = new Set(
       resolveDimensionPlan([unit], profile).items.map((item) => item.policyPackId)
-    );
+    )
 
-    expect(packs).toEqual(new Set(["baseline", "java", "api", "data"]));
-  });
+    expect(packs).toEqual(new Set(["baseline", "java", "api", "data"]))
+  })
   it("does not invent framework packs for unknown text", () => {
     const unit = {
       unitId: "u",
@@ -35,13 +35,13 @@ describe("review policy resolver", () => {
       disposition: "inspect" as const,
       reason: "change",
       evidenceIds: ["e"]
-    };
+    }
     const packs = new Set(
       resolveDimensionPlan([unit], { ...profile, detections: [] }).items.map(
         (item) => item.policyPackId
       )
-    );
+    )
 
-    expect(packs).toEqual(new Set(["baseline"]));
-  });
-});
+    expect(packs).toEqual(new Set(["baseline"]))
+  })
+})

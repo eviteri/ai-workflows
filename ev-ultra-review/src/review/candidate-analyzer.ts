@@ -1,15 +1,15 @@
-import type { CandidateFinding, CoverageUnit, Evidence } from "../domain/artifacts.js";
-import type { LocalSnapshot } from "../adapters/local-git.js";
-import { canonicalDigest } from "../security/canonical-digest.js";
+import type { CandidateFinding, CoverageUnit, Evidence } from "../domain/artifacts.js"
+import type { LocalSnapshot } from "../adapters/local-git.js"
+import { canonicalDigest } from "../security/canonical-digest.js"
 
 interface Rule {
-  id: string;
-  pattern: RegExp;
-  title: string;
-  claim: string;
-  impact: string;
-  severity: "critical" | "major" | "minor";
-  remediation: string;
+  id: string
+  pattern: RegExp
+  title: string
+  claim: string
+  impact: string
+  severity: "critical" | "major" | "minor"
+  remediation: string
 }
 
 const rules: Rule[] = [
@@ -34,17 +34,17 @@ const rules: Rule[] = [
     remediation:
       "Handle the expected failure explicitly or preserve it for the caller with appropriate context."
   }
-];
+]
 
 export interface AnalysisOutput {
-  candidates: CandidateFinding[];
-  evidence: Evidence[];
-  unitResults: Array<{ unitId: string; candidateIds: string[]; reason: string }>;
+  candidates: CandidateFinding[]
+  evidence: Evidence[]
+  unitResults: Array<{ unitId: string; candidateIds: string[]; reason: string }>
 }
 
 export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]): AnalysisOutput => {
-  const candidates: CandidateFinding[] = [];
-  const evidence: Evidence[] = [];
+  const candidates: CandidateFinding[] = []
+  const evidence: Evidence[] = []
   const unitResults = units.map((unit) => ({
     unitId: unit.unitId,
     candidateIds: [] as string[],
@@ -52,32 +52,32 @@ export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]):
       unit.disposition === "inspect"
         ? "No rule-backed changed behavior survived candidate filters."
         : unit.reason
-  }));
-  let currentPath = "";
-  let newLine = 0;
-  let oldLine = 0;
+  }))
+  let currentPath = ""
+  let newLine = 0
+  let oldLine = 0
 
   for (const line of snapshot.diff.split("\n")) {
-    const file = line.match(/^\+\+\+ b\/(.+)$/);
+    const file = line.match(/^\+\+\+ b\/(.+)$/)
 
     if (file?.[1]) {
-      currentPath = file[1];
+      currentPath = file[1]
     }
 
-    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/)
 
     if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-      continue;
+      oldLine = Number(hunk[1])
+      newLine = Number(hunk[2])
+      continue
     }
 
     if (!currentPath) {
-      continue;
+      continue
     }
 
-    const changedLine = line.startsWith("+") && !line.startsWith("+++");
-    const locationLine = changedLine ? newLine : oldLine;
+    const changedLine = line.startsWith("+") && !line.startsWith("+++")
+    const locationLine = changedLine ? newLine : oldLine
 
     if (changedLine) {
       for (const rule of rules) {
@@ -86,10 +86,9 @@ export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]):
             currentPath,
             locationLine,
             line
-          });
+          })
           const contextEvidenceId =
-            snapshot.files.find((item) => item.path === currentPath)?.digest ??
-            snapshot.scopeDigest;
+            snapshot.files.find((item) => item.path === currentPath)?.digest ?? snapshot.scopeDigest
 
           evidence.push({
             id: diffEvidenceId,
@@ -108,7 +107,7 @@ export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]):
                   ? { kind: "working_tree", scopeDigest: snapshot.scopeDigest }
                   : { kind: "commit", commitSha: snapshot.headSha }
             }
-          });
+          })
           evidence.push({
             id: contextEvidenceId,
             kind: "source_context",
@@ -117,12 +116,12 @@ export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]):
             digest: contextEvidenceId,
             sourceSequence: 1,
             schemaVersion: 1
-          });
+          })
           const id = canonicalDigest.json(
             "ev.finding.v1",
             { rule: rule.id, currentPath, locationLine, scope: snapshot.scopeDigest },
             "ev.finding.v1"
-          );
+          )
 
           candidates.push({
             id,
@@ -141,26 +140,26 @@ export const analyzeSnapshot = (snapshot: LocalSnapshot, units: CoverageUnit[]):
             affectedPath: [currentPath],
             proposedSeverity: rule.severity,
             evidenceIds: [diffEvidenceId, contextEvidenceId]
-          });
+          })
           unitResults
             .find((item) => item.unitId === units.find((unit) => unit.path === currentPath)?.unitId)
-            ?.candidateIds.push(id);
+            ?.candidateIds.push(id)
         }
       }
     }
 
     if (!line.startsWith("-")) {
-      newLine += 1;
+      newLine += 1
     }
 
     if (!line.startsWith("+")) {
-      oldLine += 1;
+      oldLine += 1
     }
   }
 
-  return { candidates, evidence, unitResults };
-};
+  return { candidates, evidence, unitResults }
+}
 
 export const remediationFor = (title: string): string =>
   rules.find((rule) => rule.title === title)?.remediation ??
-  "Correct the verified changed behavior with the smallest repository-consistent change.";
+  "Correct the verified changed behavior with the smallest repository-consistent change."

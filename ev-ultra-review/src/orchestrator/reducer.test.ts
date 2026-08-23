@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { initialState, STAGES } from "../domain/workflow.js";
-import { reduceEvent, InvalidTransition } from "./reducer.js";
-import type { RunEvent, RunEventType } from "../domain/events.js";
+import { describe, expect, it } from "vitest"
+import { initialState, STAGES } from "../domain/workflow.js"
+import { reduceEvent, InvalidTransition } from "./reducer.js"
+import type { RunEvent, RunEventType } from "../domain/events.js"
 
 const event = (
   sequence: number,
@@ -25,35 +25,35 @@ const event = (
   payloadDigest: "d",
   previousEventDigest,
   eventDigest: `e${sequence}`
-});
+})
 
 describe("workflow reducer", () => {
   it("rejects stage work before bootstrap and predecessor completion", () => {
     expect(() =>
       reduceEvent(initialState("r"), event(1, "GENESIS", "step_started", "preflight_scope"))
-    ).toThrow(InvalidTransition);
+    ).toThrow(InvalidTransition)
     let state = reduceEvent(
       initialState("r"),
       event(1, "GENESIS", "bootstrap_planned", "bootstrap", ["a"])
-    );
+    )
 
-    state = reduceEvent(state, event(2, "e1", "jira_title_decided", "bootstrap", ["b"]));
-    state = reduceEvent(state, event(3, "e2", "run_planned", "bootstrap", ["c"]));
+    state = reduceEvent(state, event(2, "e1", "jira_title_decided", "bootstrap", ["b"]))
+    state = reduceEvent(state, event(3, "e2", "run_planned", "bootstrap", ["c"]))
     expect(() => reduceEvent(state, event(4, "e3", "step_started", "analyze"))).toThrow(
       /predecessors/
-    );
-  });
+    )
+  })
   it("requires an artifact to succeed a running stage", () => {
     let state = reduceEvent(
       initialState("r"),
       event(1, "GENESIS", "bootstrap_planned", "bootstrap", ["a"])
-    );
+    )
 
-    state = reduceEvent(state, event(2, "e1", "jira_title_decided", "bootstrap", ["b"]));
-    state = reduceEvent(state, event(3, "e2", "run_planned", "bootstrap", ["c"]));
-    state = reduceEvent(state, event(4, "e3", "step_started", STAGES[0]));
+    state = reduceEvent(state, event(2, "e1", "jira_title_decided", "bootstrap", ["b"]))
+    state = reduceEvent(state, event(3, "e2", "run_planned", "bootstrap", ["c"]))
+    state = reduceEvent(state, event(4, "e3", "step_started", STAGES[0]))
     expect(() => reduceEvent(state, event(5, "e4", "step_succeeded", STAGES[0]))).toThrow(
       /artifacts/
-    );
-  });
-});
+    )
+  })
+})

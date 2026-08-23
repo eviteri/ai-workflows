@@ -1,87 +1,87 @@
-import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto"
+import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 
 interface OwnedFile {
-  path: string;
-  digest: string;
+  path: string
+  digest: string
 }
 
 interface OwnershipManifest {
-  schemaVersion: 1;
-  packageVersion: string;
-  buildManifestDigest: string;
-  files: OwnedFile[];
+  schemaVersion: 1
+  packageVersion: string
+  buildManifestDigest: string
+  files: OwnedFile[]
 }
 
-const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
+const moduleDirectory = path.dirname(fileURLToPath(import.meta.url))
 const packageRoot =
   path.basename(moduleDirectory) === "dist"
     ? path.resolve(moduleDirectory, "..")
-    : path.resolve(moduleDirectory, "../..");
+    : path.resolve(moduleDirectory, "../..")
 
-const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 
 const exists = async (file: string): Promise<boolean> => {
   try {
-    await stat(file);
+    await stat(file)
 
-    return true;
+    return true
   } catch {
-    return false;
+    return false
   }
-};
+}
 
 export const installOpenCode = async (
   target: string,
   mode: "install" | "uninstall" = "install",
   force = false
 ): Promise<{ changed: string[]; preserved: string[] }> => {
-  const root = path.resolve(target);
-  const namespace = path.join(root, ".opencode", "ev-ultra-review");
-  const manifestPath = path.join(namespace, "install-manifest.json");
-  const changed: string[] = [];
-  const preserved: string[] = [];
-  let prior: OwnershipManifest | undefined;
+  const root = path.resolve(target)
+  const namespace = path.join(root, ".opencode", "ev-ultra-review")
+  const manifestPath = path.join(namespace, "install-manifest.json")
+  const changed: string[] = []
+  const preserved: string[] = []
+  let prior: OwnershipManifest | undefined
 
   if (await exists(manifestPath)) {
-    prior = JSON.parse(await readFile(manifestPath, "utf8")) as OwnershipManifest;
+    prior = JSON.parse(await readFile(manifestPath, "utf8")) as OwnershipManifest
   }
 
   if (mode === "uninstall") {
     if (!prior) {
-      return { changed, preserved };
+      return { changed, preserved }
     }
 
     for (const file of prior.files) {
-      const absolute = path.join(root, file.path);
+      const absolute = path.join(root, file.path)
 
       if ((await exists(absolute)) && digest(await readFile(absolute)) === file.digest) {
-        await rm(absolute);
-        changed.push(file.path);
+        await rm(absolute)
+        changed.push(file.path)
       } else {
-        preserved.push(file.path);
+        preserved.push(file.path)
       }
     }
 
     if (!preserved.length) {
-      await rm(namespace, { recursive: true, force: true });
+      await rm(namespace, { recursive: true, force: true })
     }
 
-    return { changed, preserved };
+    return { changed, preserved }
   }
 
   const buildManifest = JSON.parse(
     await readFile(path.join(packageRoot, "dist", "manifest.json"), "utf8")
   ) as {
-    manifestDigest: string;
+    manifestDigest: string
     entrypoints: {
-      core: { path: string; digest: string };
-      opencodeHarness: { path: string; digest: string };
-    };
-  };
-  const stagedPackage = path.join(packageRoot, "dist", "harnesses", "opencode", "package");
+      core: { path: string; digest: string }
+      opencodeHarness: { path: string; digest: string }
+    }
+  }
+  const stagedPackage = path.join(packageRoot, "dist", "harnesses", "opencode", "package")
   const sources: Array<[string, string]> = [
     [
       path.join(packageRoot, buildManifest.entrypoints.core.path),
@@ -118,14 +118,14 @@ export const installOpenCode = async (
       path.join(stagedPackage, ".opencode", "skills", skill as string, file as string),
       `.opencode/skills/${skill}/${file}`
     ])
-  ];
-  const files: OwnedFile[] = [];
+  ]
+  const files: OwnedFile[] = []
 
   for (const [source, relative] of sources) {
-    const destination = path.join(root, relative);
-    const bytes = await readFile(source);
-    const nextDigest = digest(bytes);
-    const owned = prior?.files.find((item) => item.path === relative);
+    const destination = path.join(root, relative)
+    const bytes = await readFile(source)
+    const nextDigest = digest(bytes)
+    const owned = prior?.files.find((item) => item.path === relative)
 
     if (
       (await exists(destination)) &&
@@ -133,13 +133,13 @@ export const installOpenCode = async (
       (!owned || digest(await readFile(destination)) !== owned.digest) &&
       !force
     ) {
-      throw new Error(`Refusing to overwrite unowned or modified file: ${relative}`);
+      throw new Error(`Refusing to overwrite unowned or modified file: ${relative}`)
     }
 
-    await mkdir(path.dirname(destination), { recursive: true });
-    await cp(source, destination);
-    files.push({ path: relative, digest: nextDigest });
-    changed.push(relative);
+    await mkdir(path.dirname(destination), { recursive: true })
+    await cp(source, destination)
+    files.push({ path: relative, digest: nextDigest })
+    changed.push(relative)
   }
 
   const manifest: OwnershipManifest = {
@@ -147,24 +147,24 @@ export const installOpenCode = async (
     packageVersion: "0.4.0",
     buildManifestDigest: buildManifest.manifestDigest,
     files
-  };
-
-  await mkdir(namespace, { recursive: true });
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-
-  return { changed, preserved };
-};
-
-export const main = async (args = process.argv.slice(2)): Promise<void> => {
-  const mode = args.includes("--uninstall") ? "uninstall" : "install";
-  const targetIndex = args.indexOf("--target");
-  const target = targetIndex >= 0 ? args[targetIndex + 1] : process.cwd();
-
-  if (!target) {
-    throw new Error("--target requires a path");
   }
 
-  const result = await installOpenCode(target, mode, args.includes("--force"));
+  await mkdir(namespace, { recursive: true })
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
 
-  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-};
+  return { changed, preserved }
+}
+
+export const main = async (args = process.argv.slice(2)): Promise<void> => {
+  const mode = args.includes("--uninstall") ? "uninstall" : "install"
+  const targetIndex = args.indexOf("--target")
+  const target = targetIndex >= 0 ? args[targetIndex + 1] : process.cwd()
+
+  if (!target) {
+    throw new Error("--target requires a path")
+  }
+
+  const result = await installOpenCode(target, mode, args.includes("--force"))
+
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+}

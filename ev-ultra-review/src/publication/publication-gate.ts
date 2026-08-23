@@ -1,68 +1,68 @@
-import { createHmac, randomBytes } from "node:crypto";
-import { canonicalDigest } from "../security/canonical-digest.js";
-import type { ReviewResult } from "../review/renderer.js";
+import { createHmac, randomBytes } from "node:crypto"
+import { canonicalDigest } from "../security/canonical-digest.js"
+import type { ReviewResult } from "../review/renderer.js"
 
 export interface PublicationIdentity {
-  expectedActorUuid: string;
-  markerKeyId: string;
-  bitbucketCredentialHandleId: string;
-  markerKeyHandleId: string;
-  trustSource: "interactive_credential_broker" | "automation_policy_broker";
-  provenanceArtifactId: string;
-  identityDigest: string;
+  expectedActorUuid: string
+  markerKeyId: string
+  bitbucketCredentialHandleId: string
+  markerKeyHandleId: string
+  trustSource: "interactive_credential_broker" | "automation_policy_broker"
+  provenanceArtifactId: string
+  identityDigest: string
 }
 
 export interface PublicationAction {
-  kind: "inline_create" | "top_level_clean_create" | "reply_create";
-  findingId?: string;
-  path?: string;
-  line?: number;
-  body: string;
-  publicationKey: string;
-  payloadDigest: string;
+  kind: "inline_create" | "top_level_clean_create" | "reply_create"
+  findingId?: string
+  path?: string
+  line?: number
+  body: string
+  publicationKey: string
+  payloadDigest: string
 }
 
 export interface PublicationIntent {
-  destination: { workspace: string; repository: string; pullRequestId: number };
-  headSha: string;
-  titleDigest: string;
-  reviewRevision: number;
-  actions: PublicationAction[];
-  evidenceDigests: string[];
-  intentDigest: string;
+  destination: { workspace: string; repository: string; pullRequestId: number }
+  headSha: string
+  titleDigest: string
+  reviewRevision: number
+  actions: PublicationAction[]
+  evidenceDigests: string[]
+  intentDigest: string
 }
 
 export interface InteractiveApproval {
-  authority: "human";
-  intentDigest: string;
-  publicationIdentityDigest: string;
-  nonce: string;
-  expiresAt: string;
-  approvalDigest: string;
+  authority: "human"
+  intentDigest: string
+  publicationIdentityDigest: string
+  nonce: string
+  expiresAt: string
+  approvalDigest: string
 }
 
 export interface TrustedAutomationPolicy {
-  schemaVersion: 1;
-  allowedDestinations: Array<{ workspace: string; repository: string }>;
-  allowedActions: string[];
-  publicationLeaseProviderId: string;
-  expectedActorUuid: string;
-  markerKeyId: string;
-  protectedBaseRefs: string[];
-  expiresAt?: string;
-  policyDigest: string;
-  trustArtifactId: string;
-  source: "explicit_cli_path" | "trusted_base_revision";
+  schemaVersion: 1
+  allowedDestinations: Array<{ workspace: string; repository: string }>
+  allowedActions: string[]
+  publicationLeaseProviderId: string
+  expectedActorUuid: string
+  markerKeyId: string
+  protectedBaseRefs: string[]
+  expiresAt?: string
+  policyDigest: string
+  trustArtifactId: string
+  source: "explicit_cli_path" | "trusted_base_revision"
 }
 
-const authorizedPublicationBrand: unique symbol = Symbol("AuthorizedPublication");
+const authorizedPublicationBrand: unique symbol = Symbol("AuthorizedPublication")
 
 export interface AuthorizedPublication {
-  readonly [authorizedPublicationBrand]: true;
-  authorizationArtifactId: string;
-  publicationIdentityDigest: string;
-  intentDigest: string;
-  replayTokenDigest: string;
+  readonly [authorizedPublicationBrand]: true
+  authorizationArtifactId: string
+  publicationIdentityDigest: string
+  intentDigest: string
+  replayTokenDigest: string
 }
 
 export const prepareIntent = (
@@ -72,20 +72,20 @@ export const prepareIntent = (
   identity: PublicationIdentity
 ): PublicationIntent => {
   if (result.limitations.some((item) => /blocked|unsupported|partial|stale/i.test(item))) {
-    throw new Error("Partial or blocked review cannot be published");
+    throw new Error("Partial or blocked review cannot be published")
   }
 
   const actions: PublicationAction[] = result.findings.length
     ? result.findings.map((finding) => {
-        const body = serializeFinding(finding);
-        const placement = { path: finding.location.path, line: finding.location.line };
+        const body = serializeFinding(finding)
+        const placement = { path: finding.location.path, line: finding.location.line }
         const publicationKey = canonicalDigest.json("ev.publication-key.v1", {
           destination,
           headSha: result.headSha,
           kind: "inline_create",
           placement,
           fingerprint: finding.id
-        });
+        })
 
         return {
           kind: "inline_create",
@@ -94,7 +94,7 @@ export const prepareIntent = (
           body,
           publicationKey,
           payloadDigest: canonicalDigest.json("ev.publication-payload.v1", body)
-        };
+        }
       })
     : [
         {
@@ -110,7 +110,7 @@ export const prepareIntent = (
             "Looks good to me — no problems found."
           )
         }
-      ];
+      ]
   const base = {
     destination,
     headSha: result.headSha,
@@ -119,35 +119,35 @@ export const prepareIntent = (
     actions,
     evidenceDigests: result.findings.flatMap((item) => item.evidenceIds),
     publicationIdentityDigest: identity.identityDigest
-  };
+  }
 
   return {
     ...base,
     intentDigest: canonicalDigest.json("ev.publication-intent.v1", base, "ev.publication-intent.v1")
-  };
-};
+  }
+}
 
 const serializeFinding = (finding: ReviewResult["findings"][number]): string => {
-  const label = finding.proposedSeverity === "minor" ? "suggestion" : "issue";
+  const label = finding.proposedSeverity === "minor" ? "suggestion" : "issue"
 
-  return `${label} (${finding.blocking ? "blocking" : "non-blocking"}): ${finding.title}\n\n${finding.impact}\n\nEvidence: ${finding.claim}\n\nValidation: ${finding.attemptedDisproof}\n\nSuggested direction: ${finding.remediationDirection}`;
-};
+  return `${label} (${finding.blocking ? "blocking" : "non-blocking"}): ${finding.title}\n\n${finding.impact}\n\nEvidence: ${finding.claim}\n\nValidation: ${finding.attemptedDisproof}\n\nSuggested direction: ${finding.remediationDirection}`
+}
 
 export class PublicationGate {
-  private readonly consumedNonces = new Set<string>();
+  private readonly consumedNonces = new Set<string>()
 
   approve(
     intent: PublicationIntent,
     identity: PublicationIdentity,
     authority: InteractiveApproval | TrustedAutomationPolicy
   ): AuthorizedPublication {
-    const { identityDigest, ...identityProjection } = identity;
+    const { identityDigest, ...identityProjection } = identity
 
     if (identityDigest !== canonicalDigest.json("ev.publication-identity.v1", identityProjection)) {
-      throw new Error("Publication identity digest mismatch");
+      throw new Error("Publication identity digest mismatch")
     }
 
-    let authorizationArtifactId: string;
+    let authorizationArtifactId: string
 
     if ("authority" in authority) {
       if (
@@ -156,14 +156,14 @@ export class PublicationGate {
         new Date(authority.expiresAt) <= new Date() ||
         this.consumedNonces.has(authority.nonce)
       ) {
-        throw new Error("Interactive approval mismatch, expiry, or replay");
+        throw new Error("Interactive approval mismatch, expiry, or replay")
       }
 
-      this.consumedNonces.add(authority.nonce);
-      authorizationArtifactId = authority.approvalDigest;
+      this.consumedNonces.add(authority.nonce)
+      authorizationArtifactId = authority.approvalDigest
     } else {
       if (authority.expiresAt && new Date(authority.expiresAt) <= new Date()) {
-        throw new Error("Automation policy expired");
+        throw new Error("Automation policy expired")
       }
 
       if (
@@ -175,10 +175,10 @@ export class PublicationGate {
         authority.expectedActorUuid !== identity.expectedActorUuid ||
         authority.markerKeyId !== identity.markerKeyId
       ) {
-        throw new Error("Automation policy does not authorize destination or identity");
+        throw new Error("Automation policy does not authorize destination or identity")
       }
 
-      authorizationArtifactId = authority.trustArtifactId;
+      authorizationArtifactId = authority.trustArtifactId
     }
 
     return {
@@ -191,7 +191,7 @@ export class PublicationGate {
         identity: identity.identityDigest,
         authorizationArtifactId
       })
-    };
+    }
   }
 }
 
@@ -206,10 +206,10 @@ export const createInteractiveApproval = (
     publicationIdentityDigest: identity.identityDigest,
     nonce: randomBytes(24).toString("base64url"),
     expiresAt: new Date(Date.now() + ttlMs).toISOString()
-  };
+  }
 
-  return { ...base, approvalDigest: canonicalDigest.json("ev.interactive-approval.v1", base) };
-};
+  return { ...base, approvalDigest: canonicalDigest.json("ev.interactive-approval.v1", base) }
+}
 
 export const signMarker = (
   intent: PublicationIntent,
@@ -225,7 +225,7 @@ export const signMarker = (
     payloadDigest: action.payloadDigest,
     expectedActorUuid: identity.expectedActorUuid,
     markerKeyId: identity.markerKeyId
-  });
+  })
 
-  return createHmac("sha256", key).update(tuple).digest("base64url");
-};
+  return createHmac("sha256", key).update(tuple).digest("base64url")
+}

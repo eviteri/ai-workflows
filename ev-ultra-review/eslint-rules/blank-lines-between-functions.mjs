@@ -1,38 +1,38 @@
 const unwrapExport = (node) =>
   node.type === "ExportNamedDeclaration" || node.type === "ExportDefaultDeclaration"
     ? node.declaration
-    : node;
+    : node
 
 const isArrowDeclaration = (node) => {
-  const declaration = unwrapExport(node);
+  const declaration = unwrapExport(node)
 
   return (
     declaration?.type === "VariableDeclaration" &&
     declaration.declarations.some((item) => item.init?.type === "ArrowFunctionExpression")
-  );
-};
+  )
+}
 
 const TOP_LEVEL_DECLARATION_TYPES = new Set([
   "TSTypeAliasDeclaration",
   "TSInterfaceDeclaration",
   "ClassDeclaration",
   "FunctionDeclaration"
-]);
+])
 
 const isTopLevelDeclaration = (node) => {
-  const declaration = unwrapExport(node);
+  const declaration = unwrapExport(node)
 
-  return isArrowDeclaration(node) || TOP_LEVEL_DECLARATION_TYPES.has(declaration?.type);
-};
+  return isArrowDeclaration(node) || TOP_LEVEL_DECLARATION_TYPES.has(declaration?.type)
+}
 
 const isClassFunction = (node) =>
   node.type === "MethodDefinition" ||
-  (node.type === "PropertyDefinition" && node.value?.type === "ArrowFunctionExpression");
+  (node.type === "PropertyDefinition" && node.value?.type === "ArrowFunctionExpression")
 
 const reportFunctionBoundaries = (context, nodes, predicate) => {
   for (let index = 1; index < nodes.length; index += 1) {
-    const previous = nodes[index - 1];
-    const current = nodes[index];
+    const previous = nodes[index - 1]
+    const current = nodes[index]
 
     if (
       previous &&
@@ -47,14 +47,14 @@ const reportFunctionBoundaries = (context, nodes, predicate) => {
           const lineStart = context.sourceCode.getIndexFromLoc({
             line: current.loc.start.line,
             column: 0
-          });
+          })
 
-          return fixer.insertTextBeforeRange([lineStart, lineStart], "\n");
+          return fixer.insertTextBeforeRange([lineStart, lineStart], "\n")
         }
-      });
+      })
     }
   }
-};
+}
 
 export const blankLinesBetweenFunctions = {
   meta: {
@@ -70,4 +70,4 @@ export const blankLinesBetweenFunctions = {
     Program: (node) => reportFunctionBoundaries(context, node.body, isTopLevelDeclaration),
     ClassBody: (node) => reportFunctionBoundaries(context, node.body, isClassFunction)
   })
-};
+}

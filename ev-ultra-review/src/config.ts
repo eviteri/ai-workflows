@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { z } from "zod";
+import { readFile } from "node:fs/promises"
+import path from "node:path"
+import { z } from "zod"
 
 const feedback = z
   .object({
@@ -9,7 +9,7 @@ const feedback = z
     maxAttemptEpochsPerRun: z.number().int().min(1).max(3).default(3),
     maxInfrastructureRetriesPerCall: z.number().int().min(0).max(2).default(2)
   })
-  .strict();
+  .strict()
 
 export const configSchema = z
   .object({
@@ -42,20 +42,20 @@ export const configSchema = z
       .strict()
       .default({ titleKeyPattern: "\\b[A-Z][A-Z0-9]+-\\d+\\b" })
   })
-  .strict();
+  .strict()
 
-export type ReviewConfig = z.infer<typeof configSchema>;
+export type ReviewConfig = z.infer<typeof configSchema>
 
 export const loadConfig = async (root: string): Promise<ReviewConfig> => {
-  const file = path.join(root, ".ev-ultra-review", "config.json");
+  const file = path.join(root, ".ev-ultra-review", "config.json")
 
   try {
-    return configSchema.parse(JSON.parse(await readFile(file, "utf8")));
+    return configSchema.parse(JSON.parse(await readFile(file, "utf8")))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return configSchema.parse({});
+      return configSchema.parse({})
     }
 
-    throw error;
+    throw error
   }
-};
+}

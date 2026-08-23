@@ -1,2 +1,2 @@
-import { main } from "../../../../copilotHook.js";
-await main();
+import { main } from "../../../../copilotHook.js"
+await main()

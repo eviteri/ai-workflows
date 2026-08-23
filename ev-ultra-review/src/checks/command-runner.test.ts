@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { CommandRunner } from "./command-runner.js";
+import { describe, expect, it } from "vitest"
+import { CommandRunner } from "./command-runner.js"
 describe("CommandRunner", () => {
   it("fails closed without qualified isolation", async () => {
     const result = await new CommandRunner().run(
@@ -27,8 +27,8 @@ describe("CommandRunner", () => {
         maxOutputBytes: 100,
         qualifiedSandbox: false
       }
-    );
+    )
 
-    expect(result.status).toBe("blocked");
-  });
-});
+    expect(result.status).toBe("blocked")
+  })
+})

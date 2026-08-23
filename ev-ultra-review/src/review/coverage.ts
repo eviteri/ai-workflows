@@ -1,37 +1,37 @@
-import { canonicalDigest } from "../security/canonical-digest.js";
-import type { CoverageUnit } from "../domain/artifacts.js";
-import type { LocalSnapshot } from "../adapters/local-git.js";
+import { canonicalDigest } from "../security/canonical-digest.js"
+import type { CoverageUnit } from "../domain/artifacts.js"
+import type { LocalSnapshot } from "../adapters/local-git.js"
 
 export const planCoverage = (
   snapshot: LocalSnapshot
 ): {
-  units: CoverageUnit[];
-  planDigest: string;
+  units: CoverageUnit[]
+  planDigest: string
 } => {
-  const units: CoverageUnit[] = [];
-  const sections = snapshot.diff.split(/^diff --git /m).slice(1);
+  const units: CoverageUnit[] = []
+  const sections = snapshot.diff.split(/^diff --git /m).slice(1)
 
   for (const section of sections) {
-    const header = section.match(/^a\/(.+?) b\/(.+)$/m);
-    const file = header?.[2];
+    const header = section.match(/^a\/(.+?) b\/(.+)$/m)
+    const file = header?.[2]
 
     if (!file || file.startsWith(".ev-ultra-review/")) {
-      continue;
+      continue
     }
 
-    const binary = /Binary files|GIT binary patch/.test(section);
-    const deleted = /deleted file mode/.test(section);
-    const generated = /(^|\/)(generated|vendor|dist)\//.test(file) || /\.min\.js$/.test(file);
+    const binary = /Binary files|GIT binary patch/.test(section)
+    const deleted = /deleted file mode/.test(section)
+    const generated = /(^|\/)(generated|vendor|dist)\//.test(file) || /\.min\.js$/.test(file)
     const hunkHeaders = [...section.matchAll(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@.*$/gm)].map(
       (match) => match[0]
-    );
+    )
 
     if (!hunkHeaders.length) {
-      hunkHeaders.push("");
+      hunkHeaders.push("")
     }
 
     hunkHeaders.forEach((hunk, index) => {
-      const evidence = canonicalDigest.json("ev.diff-hunk.v1", { file, index, hunk });
+      const evidence = canonicalDigest.json("ev.diff-hunk.v1", { file, index, hunk })
 
       units.push({
         unitId: canonicalDigest.json("ev.coverage-unit.v1", {
@@ -48,8 +48,8 @@ export const planCoverage = (
             ? "binary behavior cannot be text-inspected"
             : "reviewable text change",
         evidenceIds: [evidence]
-      });
-    });
+      })
+    })
   }
 
   if (!sections.length && snapshot.changedPaths.length) {
@@ -68,8 +68,8 @@ export const planCoverage = (
           snapshot.files.find((item) => item.path === file)?.digest ?? snapshot.scopeDigest
         ]
       })
-    );
+    )
   }
 
-  return { units, planDigest: canonicalDigest.json("ev.coverage-plan.v1", units) };
-};
+  return { units, planDigest: canonicalDigest.json("ev.coverage-plan.v1", units) }
+}
