@@ -203,7 +203,7 @@ EV validates and durably records the lease and complete scan before it creates `
 
 ## Automated publication
 
-Create an owner-only policy outside the reviewed worktree from [the example](config/automation-policy.example.json). Preserve the printed digest in operator/CI configuration separately from the policy file:
+First record a current host qualification. Create an owner-only policy outside the reviewed worktree from [the example](config/automation-policy.example.json), setting `qualification.harness`, `qualification.requiredLevel`, and `qualification.qualificationDigest` to that report. Each destination also declares `non_production` or `production`. Preserve the printed policy digest in operator/CI configuration separately from the policy file:
 
 ```bash
 node bin/ev-ultra-review.mjs prepare-automation-policy \
@@ -220,6 +220,16 @@ Alternatively, commit the same policy to a protected base and use its full trust
 ```
 
 EV resolves the ref to one commit before host-artifact processing, reads the policy from that Git object, and later requires the declared PR base SHA to equal that commit. A moving checkout, PR-head file, unrelated base, or changed continuation locator is rejected.
+
+A production destination additionally requires a short-lived operator authorization based on [the production example](config/production-release-authorization.example.json). It independently pins the policy digest, current qualification digest, harness, and exact production destinations. Store it owner-only outside the worktree and preserve its printed digest separately:
+
+```bash
+node bin/ev-ultra-review.mjs prepare-production-release-authorization \
+  --input ./production-release-authorization.raw.json \
+  --output /trusted/ev-production-release.json
+```
+
+Add `--release-authorization /trusted/ev-production-release.json --release-authorization-digest <separate-release-pin>` to every automation-policy command for a production policy. Non-production policies reject a release authorization. Missing, expired, tampered, wrong-harness, superseded-qualification, or insufficient qualification evidence blocks before host artifacts are accepted. The service API applies the same checks.
 
 Start the prepared PR review with the policy and separate pin. EV resolves and validates the policy before reading Bitbucket/Jira host artifacts and records `automation_policy_loaded` during bootstrap:
 
@@ -246,7 +256,7 @@ node bin/ev-ultra-review.mjs publish <run-id> --prepare \
   --marker-key-file /secure/path/ev-marker.key
 ```
 
-Every `submit-publication` and publication `resume` repeats the policy source/digest validation. Corrective withdrawal or changed-finding replies use `publish ... --correction-finding-id <id>` after challenge revalidation; EV resolves the original remote thread from ledger truth and embeds the exact corrected finding when it remains valid. An unchanged confirmation cannot create a correction. Policies separately allow reply corrections and list accepted versus retired marker-key IDs. External writes still require the existing Bitbucket capability and a provider that passes `runPublicationLeaseProviderConformance`.
+Every `submit-publication` and publication `resume` repeats policy, qualification, and applicable release-authorization validation. Corrective withdrawal or changed-finding replies use `publish ... --correction-finding-id <id>` after challenge revalidation; EV resolves the original remote thread from ledger truth and embeds the exact corrected finding when it remains valid. An unchanged confirmation cannot create a correction. Policies separately allow reply corrections and list accepted versus retired marker-key IDs. External writes still require the existing Bitbucket capability and a provider that passes `runPublicationLeaseProviderConformance`.
 
 Production GA still requires live qualification of the actual harness, Bitbucket capability, shared lease provider, fault environment, and operational ownership.
 

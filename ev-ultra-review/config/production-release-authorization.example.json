@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "kind": "production_release_authorization",
+  "authorizationId": "operator-release-2026-q3",
+  "operatorId": "release-operator",
+  "automationPolicyDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "qualificationDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "harness": "copilot",
+  "allowedDestinations": [{ "workspace": "example", "repository": "service" }],
+  "issuedAt": "2026-08-24T00:00:00.000Z",
+  "expiresAt": "2026-09-24T00:00:00.000Z"
+}

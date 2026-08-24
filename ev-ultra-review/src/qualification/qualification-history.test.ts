@@ -91,4 +91,42 @@ describe("qualification history", () => {
       "digest chain"
     )
   })
+
+  it("requires a policy to pin the current report for the same harness", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-qualification-binding-"))
+    const history = new QualificationHistory(root)
+    const report = reportAt("2026-08-01T00:00:00.000Z")
+
+    await history.record(report)
+    await expect(
+      history.assertPolicyBinding(
+        {
+          harness: "copilot",
+          requiredLevel: "contract_ready",
+          qualificationDigest: report.qualificationDigest
+        },
+        new Date("2026-08-10T00:00:00Z")
+      )
+    ).resolves.toMatchObject({ state: "current" })
+    await expect(
+      history.assertPolicyBinding(
+        {
+          harness: "copilot",
+          requiredLevel: "contract_ready",
+          qualificationDigest: "f".repeat(64)
+        },
+        new Date("2026-08-10T00:00:00Z")
+      )
+    ).rejects.toThrow("current recorded qualification")
+    await expect(
+      history.assertPolicyBinding(
+        {
+          harness: "opencode",
+          requiredLevel: "contract_ready",
+          qualificationDigest: report.qualificationDigest
+        },
+        new Date("2026-08-10T00:00:00Z")
+      )
+    ).rejects.toThrow("requalification is required")
+  })
 })

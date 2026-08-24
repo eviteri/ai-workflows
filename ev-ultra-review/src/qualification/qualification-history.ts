@@ -32,6 +32,12 @@ export interface QualificationHistoryStatus {
   report?: HostQualificationReport
 }
 
+export interface QualificationPolicyBinding {
+  harness: "copilot" | "opencode"
+  requiredLevel: "contract_ready" | "non_production_live_qualified"
+  qualificationDigest: string
+}
+
 export class QualificationHistory {
   readonly root: string
 
@@ -126,6 +132,21 @@ export class QualificationHistory {
     if (!sufficient || status.state === "missing" || status.state === "expired") {
       throw new Error(
         `Host qualification is ${status.state} or below required level ${required}; requalification is required`
+      )
+    }
+
+    return status
+  }
+
+  async assertPolicyBinding(
+    binding: QualificationPolicyBinding,
+    now = new Date()
+  ): Promise<QualificationHistoryStatus> {
+    const status = await this.assertCurrent(binding.harness, binding.requiredLevel, now)
+
+    if (status.report?.qualificationDigest !== binding.qualificationDigest) {
+      throw new Error(
+        "Automation policy qualification digest is not the current recorded qualification"
       )
     }
 

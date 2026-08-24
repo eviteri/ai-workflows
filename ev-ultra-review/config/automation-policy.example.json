@@ -1,7 +1,13 @@
 {
   "schemaVersion": 1,
   "kind": "automation_policy",
-  "allowedDestinations": [{ "workspace": "example", "repository": "service" }],
+  "allowedDestinations": [
+    {
+      "workspace": "example",
+      "repository": "service",
+      "environment": "non_production"
+    }
+  ],
   "allowedActions": [
     "bitbucket.pr.comment.inline.issue",
     "bitbucket.pr.comment.top_level.clean",
@@ -17,5 +23,10 @@
   "retiredMarkerKeyIds": ["ev-review-bot-2026-q1"],
   "protectedBaseRefs": ["refs/heads/main"],
   "trustArtifactId": "operator-automation-policy-v1",
+  "qualification": {
+    "harness": "copilot",
+    "requiredLevel": "non_production_live_qualified",
+    "qualificationDigest": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
   "expiresAt": "2026-12-31T23:59:59Z"
 }

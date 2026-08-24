@@ -17,7 +17,9 @@ const execFileAsync = promisify(execFile)
 const policy = {
   schemaVersion: 1 as const,
   kind: "automation_policy" as const,
-  allowedDestinations: [{ workspace: "example", repository: "service" }],
+  allowedDestinations: [
+    { workspace: "example", repository: "service", environment: "non_production" as const }
+  ],
   allowedActions: ["bitbucket.pr.comment.inline.issue" as const],
   publicationLeaseProviderId: "qualified-lease",
   identityBrokerCapabilityName: "credential-broker",
@@ -28,7 +30,12 @@ const policy = {
   acceptedMarkerKeyIds: ["active-key", "prior-key"],
   retiredMarkerKeyIds: ["retired-key"],
   protectedBaseRefs: ["refs/heads/main"],
-  trustArtifactId: "operator-policy"
+  trustArtifactId: "operator-policy",
+  qualification: {
+    harness: "copilot" as const,
+    requiredLevel: "non_production_live_qualified" as const,
+    qualificationDigest: "1".repeat(64)
+  }
 }
 
 describe("automation policy", () => {

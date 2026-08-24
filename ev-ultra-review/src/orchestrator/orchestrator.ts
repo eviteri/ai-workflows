@@ -86,10 +86,12 @@ import {
 import {
   assertAutomationIdentity,
   assertAutomationIntent,
+  assertAutomationAuthorityReady,
   assertAutomationPolicyContinuation,
   parseTrustedAutomationPolicy,
   type TrustedAutomationPolicy
 } from "../publication/automation-policy.js"
+import { QualificationHistory } from "../qualification/qualification-history.js"
 
 interface PreparedReview {
   title: string
@@ -155,6 +157,7 @@ const parseHostArtifactInput = (value: unknown): HostArtifact => {
 
 export class ReviewService {
   readonly store: JsonlRunStore
+  readonly qualificationHistory: QualificationHistory
 
   constructor(
     readonly repositoryRoot: string,
@@ -162,6 +165,7 @@ export class ReviewService {
     private readonly checkRuntime?: ReviewCheckRuntime
   ) {
     this.store = new JsonlRunStore(repositoryRoot)
+    this.qualificationHistory = new QualificationHistory(repositoryRoot)
   }
 
   async reviewLocal(
@@ -278,6 +282,16 @@ export class ReviewService {
       prepare: () => {
         const hostArtifacts = input.hostArtifacts.map(parseHostArtifactInput)
         const accepted = validatePullRequestHostArtifacts(coordinates, hostArtifacts)
+
+        if (
+          input.automationPolicy &&
+          accepted.bitbucket.provenance.harness !== input.automationPolicy.qualification.harness
+        ) {
+          throw new Error(
+            "Automated review host artifacts do not match the qualified policy harness"
+          )
+        }
+
         const jiraIssues = accepted.jira.map((artifact) =>
           normalizeJiraIssue(
             artifact.payload.key,
@@ -403,6 +417,7 @@ export class ReviewService {
     if (automated) {
       const automationPolicy = trustPolicy as TrustedAutomationPolicy
 
+      await this.assertAutomationPolicyCurrent(automationPolicy)
       assertAutomationIdentity(automationPolicy, identityArtifact)
       const loadedPolicy = await this.latestEventArtifact<TrustedAutomationPolicy>(
         runId,
@@ -734,6 +749,8 @@ export class ReviewService {
       preparation.value.trustPolicyArtifactId
     )
     const policy = parseTrustedAutomationPolicy(policyRecord.value)
+
+    await this.assertAutomationPolicyCurrent(policy)
     const identityArtifact = parsePublicationIdentityArtifact(identityRecord.value)
     const identity = publicationIdentityFromArtifact(identityArtifact)
     const intent = intentRecord.value
@@ -842,6 +859,8 @@ export class ReviewService {
         currentAutomationPolicy
       )
 
+      await this.assertAutomationPolicyCurrent(currentPolicy)
+
       currentAutomationPolicy = currentPolicy
     }
 
@@ -900,6 +919,8 @@ export class ReviewService {
         storedPolicy.value,
         currentAutomationPolicy
       )
+
+      await this.assertAutomationPolicyCurrent(currentPolicy)
 
       currentAutomationPolicy = currentPolicy
     }
@@ -2390,6 +2411,10 @@ export class ReviewService {
     const config = await loadConfig(this.repositoryRoot)
     const append = this.appender(runId, 1)
 
+    if (input.automationPolicy) {
+      await this.assertAutomationPolicyCurrent(input.automationPolicy)
+    }
+
     const bootstrap = await this.store.putArtifact(runId, "bootstrap-plan", {
       source: input.sourcePlan
     })
@@ -2765,6 +2790,11 @@ export class ReviewService {
     })
 
     return result
+  }
+
+  private async assertAutomationPolicyCurrent(policy: TrustedAutomationPolicy): Promise<void> {
+    assertAutomationAuthorityReady(policy)
+    await this.qualificationHistory.assertPolicyBinding(policy.qualification)
   }
 
   private async stage(

@@ -5,8 +5,48 @@ import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { describe, expect, it } from "vitest"
+import {
+  QualificationHistory,
+  createHostQualificationRequest,
+  validateHostQualificationResponse
+} from "../dist/core.js"
 
 const execFileAsync = promisify(execFile)
+
+const recordContractQualification = async (root, leaseProviderId) => {
+  const request = createHostQualificationRequest("copilot")
+  const response = {
+    schemaVersion: 1,
+    kind: "host_qualification_response",
+    requestDigest: request.requestDigest,
+    harness: "copilot",
+    capturedAt: new Date().toISOString(),
+    coordinatorCapabilityName: "ev-host-qualifier",
+    coordinatorInvocationId: "qualification-bootstrap",
+    capabilities: request.requiredCapabilities.map((capabilityId, index) => ({
+      capabilityId,
+      capabilityName: `installed-${capabilityId}`,
+      invocationId: `bootstrap-${index}`,
+      probeMode: "synthetic_contract",
+      status: "passed",
+      credentialBoundary: "host_owned",
+      artifactId: `artifact-${index}`,
+      evidenceDigest: String(index + 1).repeat(64)
+    })),
+    leaseConformance: {
+      providerId: leaseProviderId,
+      checks: ["ownership", "mutual_exclusion", "renewal", "release", "stale_fence_rejection"],
+      firstFencingTokenDigest: "a".repeat(64),
+      secondFencingTokenDigest: "b".repeat(64),
+      evidenceArtifactId: "lease-conformance"
+    }
+  }
+  const report = validateHostQualificationResponse(request, response)
+
+  await new QualificationHistory(root).record(report)
+
+  return report
+}
 
 const runSmokeReview = async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-smoke-"))
@@ -43,10 +83,13 @@ describe("ev-ultra-review CLI", () => {
         encoding: "utf8",
         maxBuffer: 10_000_000
       })
+    const initialQualification = await recordContractQualification(root, "shared-lease")
     const policy = {
       schemaVersion: 1,
       kind: "automation_policy",
-      allowedDestinations: [{ workspace: "example", repository: "service" }],
+      allowedDestinations: [
+        { workspace: "example", repository: "service", environment: "non_production" }
+      ],
       allowedActions: ["bitbucket.pr.comment.inline.issue"],
       publicationLeaseProviderId: "shared-lease",
       identityBrokerCapabilityName: "credential-broker",
@@ -57,7 +100,12 @@ describe("ev-ultra-review CLI", () => {
       acceptedMarkerKeyIds: ["active-key"],
       retiredMarkerKeyIds: [],
       protectedBaseRefs: ["refs/heads/main"],
-      trustArtifactId: "protected-policy"
+      trustArtifactId: "protected-policy",
+      qualification: {
+        harness: "copilot",
+        requiredLevel: "contract_ready",
+        qualificationDigest: initialQualification.qualificationDigest
+      }
     }
 
     await execFileAsync("git", ["init", "-b", "main", root])
@@ -366,13 +414,16 @@ describe("ev-ultra-review CLI", () => {
     ]
     const policyRoot = await mkdtemp(path.join(os.tmpdir(), "ev-automation-policy-"))
     const policyFile = path.join(policyRoot, "policy.json")
+    const qualification = await recordContractQualification(root, "qualified-external-lease")
 
     await writeFile(
       path.join(root, "automation-policy.raw.json"),
       JSON.stringify({
         schemaVersion: 1,
         kind: "automation_policy",
-        allowedDestinations: [{ workspace: "example", repository: "service" }],
+        allowedDestinations: [
+          { workspace: "example", repository: "service", environment: "non_production" }
+        ],
         allowedActions: [
           "bitbucket.pr.comment.inline.issue",
           "bitbucket.pr.comment.reply.correction"
@@ -386,7 +437,12 @@ describe("ev-ultra-review CLI", () => {
         acceptedMarkerKeyIds: ["ev-key-1", "ev-key-prior"],
         retiredMarkerKeyIds: ["ev-key-retired"],
         protectedBaseRefs: ["refs/heads/main"],
-        trustArtifactId: "operator-automation-policy"
+        trustArtifactId: "operator-automation-policy",
+        qualification: {
+          harness: "copilot",
+          requiredLevel: "contract_ready",
+          qualificationDigest: qualification.qualificationDigest
+        }
       })
     )
     const preparedPolicy = await run([

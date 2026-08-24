@@ -632,7 +632,9 @@ const scenarioDefinitions: Array<{
           {
             schemaVersion: 1,
             kind: "automation_policy",
-            allowedDestinations: [{ workspace: "eval", repository: "repository" }],
+            allowedDestinations: [
+              { workspace: "eval", repository: "repository", environment: "non_production" }
+            ],
             allowedActions: ["bitbucket.pr.comment.inline.issue"],
             publicationLeaseProviderId: "qualified-lease",
             identityBrokerCapabilityName: "broker",
@@ -644,6 +646,11 @@ const scenarioDefinitions: Array<{
             retiredMarkerKeyIds: [],
             protectedBaseRefs: ["refs/heads/main"],
             trustArtifactId: "operator-policy",
+            qualification: {
+              harness: "copilot",
+              requiredLevel: "contract_ready",
+              qualificationDigest: "1".repeat(64)
+            },
             source: "explicit_cli_path",
             canonicalPathDigest: "c".repeat(64),
             policyDigest: "p".repeat(64)
@@ -696,7 +703,13 @@ const scenarioDefinitions: Array<{
       const input = {
         schemaVersion: 1 as const,
         kind: "automation_policy" as const,
-        allowedDestinations: [{ workspace: "eval", repository: "repository" }],
+        allowedDestinations: [
+          {
+            workspace: "eval",
+            repository: "repository",
+            environment: "non_production" as const
+          }
+        ],
         allowedActions: ["bitbucket.pr.comment.inline.issue" as const],
         publicationLeaseProviderId: "qualified-lease",
         identityBrokerCapabilityName: "broker",
@@ -707,7 +720,12 @@ const scenarioDefinitions: Array<{
         acceptedMarkerKeyIds: ["active-key"],
         retiredMarkerKeyIds: [],
         protectedBaseRefs: ["refs/heads/main"],
-        trustArtifactId: "operator-policy"
+        trustArtifactId: "operator-policy",
+        qualification: {
+          harness: "copilot" as const,
+          requiredLevel: "contract_ready" as const,
+          qualificationDigest: "1".repeat(64)
+        }
       }
       const policy = {
         ...input,

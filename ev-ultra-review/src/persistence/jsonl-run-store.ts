@@ -13,11 +13,24 @@ export class LedgerCorruption extends Error {
 }
 
 export type RunStoreDurabilityCheckpoint =
-  "after_event_sync_before_head" | "after_head_sync_before_state" | "after_state_sync"
+  | "after_file_write_before_sync"
+  | "after_file_sync_before_rename"
+  | "after_file_rename_before_directory_sync"
+  | "after_directory_sync"
+  | "after_event_sync_before_head"
+  | "after_head_sync_before_state"
+  | "after_state_sync"
+
+export type RunStoreFileRole = "artifact" | "run_file" | "ledger_head" | "state_projection"
 
 export type RunStoreFaultInjector = (
   checkpoint: RunStoreDurabilityCheckpoint,
-  context: { runId: string; sequence: number; eventType: RunEvent["type"] }
+  context: {
+    runId: string
+    fileRole?: RunStoreFileRole
+    sequence?: number
+    eventType?: RunEvent["type"]
+  }
 ) => void | Promise<void>
 
 export class JsonlRunStore {
@@ -63,7 +76,7 @@ export class JsonlRunStore {
         throw error
       }
 
-      await this.atomicJson(destination, artifact)
+      await this.atomicJson(destination, artifact, { runId, fileRole: "artifact" })
     }
 
     return artifact
@@ -77,7 +90,7 @@ export class JsonlRunStore {
     await this.initialize(runId)
     const destination = path.join(this.runDir(runId), fileName)
 
-    await this.atomicText(destination, value)
+    await this.atomicText(destination, value, { runId, fileRole: "run_file" })
 
     return destination
   }
@@ -348,10 +361,19 @@ export class JsonlRunStore {
         eventType: event.type
       })
 
-      await this.atomicJson(path.join(dir, "ledger-head.json"), {
-        sequence: event.sequence,
-        eventDigest: event.eventDigest
-      })
+      await this.atomicJson(
+        path.join(dir, "ledger-head.json"),
+        {
+          sequence: event.sequence,
+          eventDigest: event.eventDigest
+        },
+        {
+          runId,
+          fileRole: "ledger_head",
+          sequence: event.sequence,
+          eventType: event.type
+        }
+      )
 
       await this.faultInjector?.("after_head_sync_before_state", {
         runId,
@@ -359,7 +381,12 @@ export class JsonlRunStore {
         eventType: event.type
       })
 
-      await this.atomicJson(path.join(dir, "state.json"), replay(runId, [...existing, event]))
+      await this.atomicJson(path.join(dir, "state.json"), replay(runId, [...existing, event]), {
+        runId,
+        fileRole: "state_projection",
+        sequence: event.sequence,
+        eventType: event.type
+      })
 
       await this.faultInjector?.("after_state_sync", {
         runId,
@@ -453,26 +480,52 @@ export class JsonlRunStore {
     }
   }
 
-  private async atomicJson(destination: string, value: unknown): Promise<void> {
-    await this.atomicText(destination, `${JSON.stringify(value, null, 2)}\n`)
+  private async atomicJson(
+    destination: string,
+    value: unknown,
+    faultContext?: Parameters<RunStoreFaultInjector>[1]
+  ): Promise<void> {
+    await this.atomicText(destination, `${JSON.stringify(value, null, 2)}\n`, faultContext)
   }
 
-  private async atomicText(destination: string, value: string): Promise<void> {
+  private async atomicText(
+    destination: string,
+    value: string,
+    faultContext?: Parameters<RunStoreFaultInjector>[1]
+  ): Promise<void> {
     const temp = `${destination}.${process.pid}.tmp`
     const handle = await open(temp, "w", 0o600)
 
     try {
       await handle.writeFile(value)
+
+      if (faultContext) {
+        await this.faultInjector?.("after_file_write_before_sync", faultContext)
+      }
+
       await handle.sync()
+
+      if (faultContext) {
+        await this.faultInjector?.("after_file_sync_before_rename", faultContext)
+      }
     } finally {
       await handle.close()
     }
 
     await rename(temp, destination)
+
+    if (faultContext) {
+      await this.faultInjector?.("after_file_rename_before_directory_sync", faultContext)
+    }
+
     const dir = await open(path.dirname(destination), "r")
 
     try {
       await dir.sync()
+
+      if (faultContext) {
+        await this.faultInjector?.("after_directory_sync", faultContext)
+      }
     } finally {
       await dir.close()
     }

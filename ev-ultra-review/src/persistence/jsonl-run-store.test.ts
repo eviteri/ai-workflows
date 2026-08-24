@@ -250,4 +250,63 @@ await store.append("run", {
       }
     }
   }, 30_000)
+
+  it("survives subprocess crashes around artifact and packet atomic replacement", async () => {
+    const checkpoints: RunStoreDurabilityCheckpoint[] = [
+      "after_file_write_before_sync",
+      "after_file_sync_before_rename",
+      "after_file_rename_before_directory_sync",
+      "after_directory_sync"
+    ]
+    const moduleUrl = pathToFileURL(path.resolve("dist/core.js")).href
+
+    for (const fileRole of ["artifact", "run_file"]) {
+      for (const checkpoint of checkpoints) {
+        const root = await mkdtemp(
+          path.join(os.tmpdir(), `ev-store-atomic-${fileRole}-${checkpoint}-`)
+        )
+        const operation =
+          fileRole === "artifact"
+            ? 'await store.putArtifact("run", "publication-packet", { value: 1 })'
+            : 'await store.writeRunFile("run", "publication-packet.json", "packet\\n")'
+        const childSource = `
+import { JsonlRunStore } from ${JSON.stringify(moduleUrl)}
+const store = new JsonlRunStore(
+  ${JSON.stringify(root)},
+  undefined,
+  async (seen, context) => {
+    if (seen === ${JSON.stringify(checkpoint)} && context.fileRole === ${JSON.stringify(fileRole)}) {
+      process.exit(92)
+    }
+  }
+)
+${operation}
+`
+        let exitCode: number | undefined
+
+        try {
+          await execFileAsync(process.execPath, ["--input-type=module", "--eval", childSource])
+        } catch (error) {
+          exitCode = (error as { code?: number }).code
+        }
+
+        expect(exitCode).toBe(92)
+        const reopened = new JsonlRunStore(root)
+
+        if (fileRole === "artifact") {
+          await expect(
+            reopened.putArtifact("run", "publication-packet", { value: 1 })
+          ).resolves.toMatchObject({ kind: "publication-packet" })
+        } else {
+          const destination = await reopened.writeRunFile(
+            "run",
+            "publication-packet.json",
+            "packet\n"
+          )
+
+          await expect(readFile(destination, "utf8")).resolves.toBe("packet\n")
+        }
+      }
+    }
+  }, 30_000)
 })

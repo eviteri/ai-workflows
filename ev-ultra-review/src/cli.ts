@@ -26,11 +26,17 @@ import {
 } from "./publication/publication-trust.js"
 import {
   assertAutomationIdentity,
+  assertAutomationAuthorityReady,
+  attachProductionReleaseAuthorization,
   automationPolicyDigest,
   loadExplicitAutomationPolicy,
   loadProtectedBaseAutomationPolicy,
   type TrustedAutomationPolicy
 } from "./publication/automation-policy.js"
+import {
+  loadProductionReleaseAuthorization,
+  productionReleaseAuthorizationDigest
+} from "./publication/production-release-authorization.js"
 import {
   createHostQualificationRequest,
   validateHostQualificationResponse
@@ -104,7 +110,9 @@ const hasAutomationPolicyFlags = (parsed: Parsed): boolean =>
     "automation-policy",
     "automation-policy-digest",
     "automation-policy-base-ref",
-    "automation-policy-repo-path"
+    "automation-policy-repo-path",
+    "release-authorization",
+    "release-authorization-digest"
   ].some((name) => parsed.flags.has(name))
 
 const loadAutomationPolicyFromFlags = async (
@@ -134,18 +142,42 @@ const loadAutomationPolicyFromFlags = async (
     )
   }
 
-  return explicit
-    ? loadExplicitAutomationPolicy({
+  let policy = explicit
+    ? await loadExplicitAutomationPolicy({
         file: path.resolve(cwd, explicitFile as string),
         repositoryRoot: cwd,
         pinnedDigest
       })
-    : loadProtectedBaseAutomationPolicy({
+    : await loadProtectedBaseAutomationPolicy({
         repositoryRoot: cwd,
         protectedBaseRef: protectedBaseRef as string,
         policyPath: protectedBasePolicyPath as string,
         pinnedDigest
       })
+
+  await new QualificationHistory(cwd).assertPolicyBinding(policy.qualification)
+
+  const releaseFile = stringFlag(parsed, "release-authorization")
+  const releaseDigest = stringFlag(parsed, "release-authorization-digest")
+
+  if (Boolean(releaseFile) !== Boolean(releaseDigest)) {
+    throw new Error("Production release authorization requires both its file and separate digest")
+  }
+
+  if (releaseFile && releaseDigest) {
+    policy = attachProductionReleaseAuthorization(
+      policy,
+      await loadProductionReleaseAuthorization({
+        file: path.resolve(cwd, releaseFile),
+        repositoryRoot: cwd,
+        pinnedDigest: releaseDigest
+      })
+    )
+  }
+
+  assertAutomationAuthorityReady(policy)
+
+  return policy
 }
 
 const usage = (): string => `ev-ultra-review 0.5.0
@@ -154,6 +186,7 @@ Usage:
   ev-ultra-review prepare-host-artifact --capability <id> --input <file> --output <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
   ev-ultra-review prepare-publication-trust-policy --input <file> --output <owner-only-file>
   ev-ultra-review prepare-automation-policy --input <file> --output <owner-only-outside-worktree-file>
+  ev-ultra-review prepare-production-release-authorization --input <file> --output <owner-only-outside-worktree-file>
   ev-ultra-review prepare-host-qualification --harness <copilot|opencode> --output <file>
   ev-ultra-review submit-host-qualification --request <file> --artifact <credential-free-response-file> --output <report-file>
   ev-ultra-review qualification-status --harness <copilot|opencode> [--json]
@@ -181,6 +214,7 @@ Usage:
 Automation policy source:
   --automation-policy <outside-worktree-file>
   --automation-policy-base-ref <refs/heads/...|refs/remotes/...> --automation-policy-repo-path <path-at-ref>
+  Production destinations additionally require --release-authorization <outside-worktree-file> --release-authorization-digest <separate-pin>
 `
 
 export const main = async (argv: string[], cwd = process.cwd()): Promise<void> => {
@@ -275,6 +309,27 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     const destination = await writeNewJsonFile(output, value, cwd)
 
     process.stdout.write(`Prepared automation policy: ${destination}\nPinned digest: ${digest}\n`)
+
+    return
+  }
+
+  if (parsed.command === "prepare-production-release-authorization") {
+    const input = stringFlag(parsed, "input")
+    const output = stringFlag(parsed, "output")
+
+    if (!input || !output) {
+      throw new Error("prepare-production-release-authorization requires input and output")
+    }
+
+    const value = await readBoundedJsonFile(input, cwd)
+    const digest = productionReleaseAuthorizationDigest(
+      value as Parameters<typeof productionReleaseAuthorizationDigest>[0]
+    )
+    const destination = await writeNewJsonFile(output, value, cwd)
+
+    process.stdout.write(
+      `Prepared production release authorization: ${destination}\nPinned digest: ${digest}\n`
+    )
 
     return
   }

@@ -5,6 +5,11 @@ import { promisify } from "node:util"
 import { z } from "zod"
 import { canonicalDigest } from "../security/canonical-digest.js"
 import { readOwnerOnlyJsonFile } from "../sources/host-artifact-file.js"
+import {
+  assertProductionReleaseBinding,
+  parseTrustedProductionReleaseAuthorization,
+  trustedProductionReleaseAuthorizationSchema
+} from "./production-release-authorization.js"
 
 const execFileAsync = promisify(execFile)
 
@@ -23,7 +28,8 @@ const automationPolicyInputSchema = z
         z
           .object({
             workspace: z.string().min(1).max(128),
-            repository: z.string().min(1).max(128)
+            repository: z.string().min(1).max(128),
+            environment: z.enum(["non_production", "production"])
           })
           .strict()
       )
@@ -39,6 +45,13 @@ const automationPolicyInputSchema = z
     retiredMarkerKeyIds: z.array(z.string().min(1).max(128)).default([]),
     protectedBaseRefs: z.array(z.string().regex(/^refs\/heads\/[A-Za-z0-9._/-]+$/u)).min(1),
     trustArtifactId: z.string().min(1).max(512),
+    qualification: z
+      .object({
+        harness: z.enum(["copilot", "opencode"]),
+        requiredLevel: z.enum(["contract_ready", "non_production_live_qualified"]),
+        qualificationDigest: z.string().regex(/^[a-f0-9]{64}$/u)
+      })
+      .strict(),
     expiresAt: z.iso.datetime().optional()
   })
   .strict()
@@ -53,7 +66,8 @@ const trustedAutomationPolicyShapeSchema = automationPolicyInputSchema
       .regex(/^[a-f0-9]{40,64}$/u)
       .optional(),
     protectedBasePolicyPath: z.string().min(1).max(1024).optional(),
-    policyDigest: z.string().length(64)
+    policyDigest: z.string().length(64),
+    productionReleaseAuthorization: trustedProductionReleaseAuthorizationSchema.optional()
   })
   .strict()
 
@@ -110,6 +124,7 @@ export const parseTrustedAutomationPolicy = (value: unknown): TrustedAutomationP
     protectedBaseRef: _protectedBaseRef,
     protectedBaseSha: _protectedBaseSha,
     protectedBasePolicyPath: _protectedBasePolicyPath,
+    productionReleaseAuthorization: _productionReleaseAuthorization,
     policyDigest,
     ...policyInput
   } = policy
@@ -124,7 +139,46 @@ export const parseTrustedAutomationPolicy = (value: unknown): TrustedAutomationP
 
   assertMarkerRotationPolicy(policy)
 
+  if (policy.productionReleaseAuthorization) {
+    assertProductionReleaseBinding(policy, policy.productionReleaseAuthorization)
+  }
+
   return policy
+}
+
+export const attachProductionReleaseAuthorization = (
+  policyValue: unknown,
+  authorizationValue: unknown
+): TrustedAutomationPolicy => {
+  const policy = parseTrustedAutomationPolicy(policyValue)
+  const authorization = parseTrustedProductionReleaseAuthorization(authorizationValue)
+
+  assertProductionReleaseBinding(policy, authorization)
+
+  return parseTrustedAutomationPolicy({
+    ...policy,
+    productionReleaseAuthorization: authorization
+  })
+}
+
+export const assertAutomationAuthorityReady = (policy: TrustedAutomationPolicy): void => {
+  const productionDestinations = policy.allowedDestinations.filter(
+    (destination) => destination.environment === "production"
+  )
+
+  if (productionDestinations.length === 0) {
+    if (policy.productionReleaseAuthorization) {
+      throw new Error("Non-production automation policy must not carry production authority")
+    }
+
+    return
+  }
+
+  if (!policy.productionReleaseAuthorization) {
+    throw new Error("Production automation requires a separately pinned release authorization")
+  }
+
+  assertProductionReleaseBinding(policy, policy.productionReleaseAuthorization)
 }
 
 const git = async (root: string, argv: string[]): Promise<string> => {
@@ -263,6 +317,10 @@ export const assertAutomationPolicyContinuation = (
     current.source !== stored.source ||
     current.canonicalPathDigest !== stored.canonicalPathDigest ||
     current.protectedBaseSha !== stored.protectedBaseSha ||
+    current.productionReleaseAuthorization?.authorizationDigest !==
+      stored.productionReleaseAuthorization?.authorizationDigest ||
+    current.productionReleaseAuthorization?.canonicalPathDigest !==
+      stored.productionReleaseAuthorization?.canonicalPathDigest ||
     (prBaseSha !== undefined &&
       current.source === "protected_base_revision" &&
       current.protectedBaseSha !== prBaseSha)
@@ -288,6 +346,7 @@ export const assertAutomationIdentity = (
 ): void => {
   if (
     identity.trustSource !== "automation_policy_broker" ||
+    identity.provenance.harness !== policy.qualification.harness ||
     identity.provenance.capabilityName !== policy.identityBrokerCapabilityName ||
     identity.expectedActorUuid !== policy.expectedActorUuid ||
     identity.markerKeyId !== policy.markerKeyId ||
@@ -309,16 +368,30 @@ export const assertAutomationIntent = (
   baseRef: string,
   leaseProviderId: string
 ): void => {
+  assertAutomationAuthorityReady(policy)
+  const destinationPolicy = policy.allowedDestinations.find(
+    (destination) =>
+      destination.workspace === intent.destination.workspace &&
+      destination.repository === intent.destination.repository
+  )
+
   if (
-    !policy.allowedDestinations.some(
-      (destination) =>
-        destination.workspace === intent.destination.workspace &&
-        destination.repository === intent.destination.repository
-    ) ||
+    !destinationPolicy ||
     !policy.protectedBaseRefs.includes(baseRef) ||
     leaseProviderId !== policy.publicationLeaseProviderId ||
     intent.actions.some((action) => !policy.allowedActions.includes(actionPermission(action.kind)))
   ) {
     throw new Error("Automation policy does not authorize the finalized publication intent")
+  }
+
+  if (
+    destinationPolicy.environment === "production" &&
+    !policy.productionReleaseAuthorization?.allowedDestinations.some(
+      (destination) =>
+        destination.workspace === intent.destination.workspace &&
+        destination.repository === intent.destination.repository
+    )
+  ) {
+    throw new Error("Production release authorization does not cover the publication destination")
   }
 }
