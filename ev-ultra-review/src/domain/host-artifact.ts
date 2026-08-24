@@ -27,6 +27,10 @@ export const normalizedBitbucketPrSnapshotSchema = z
     state: z.string().min(1),
     authorUuid: z.string().min(1),
     baseSha: shaSchema,
+    baseRef: z
+      .string()
+      .regex(/^refs\/heads\/[A-Za-z0-9._/-]+$/u)
+      .optional(),
     headSha: shaSchema,
     diff: z.string(),
     diffstat: z.array(

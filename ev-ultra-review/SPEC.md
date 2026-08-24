@@ -148,7 +148,7 @@ This protocol detects ordinary concurrent edits; it is not an atomic filesystem 
 
 ### 7.2 Example commands
 
-This section defines the target CLI surface. The currently operational surface is documented in `README.md`. Interactive external publication uses the explicit prepare/approve/submit capability handoff; `--publish-mode`, `--automation-policy`, and unattended publication are not yet operational.
+This section defines the target CLI surface. The currently operational surface is documented in `README.md`. Interactive publication uses the explicit prepare/approve/submit capability handoff. Automated publication uses an owner-only policy outside the reviewed worktree plus a separately supplied digest; policy authorization replaces the user prompt but does not replace the same lease, preflight, one-action, recovery, and capability boundaries. Production operation still depends on a qualified host capability and shared lease provider.
 
 ```bash
 node bin/ev-ultra-review.mjs review --working-tree
@@ -158,7 +158,7 @@ node bin/ev-ultra-review.mjs review --bitbucket-pr workspace/repo#123 --prepare
 node bin/ev-ultra-review.mjs submit-analysis <run-id> --artifact <analysis-response.json>
 node bin/ev-ultra-review.mjs submit-verification <run-id> --artifact <verification-response.json>
 node bin/ev-ultra-review.mjs review --range origin/main...HEAD --jira PROJ-456
-node bin/ev-ultra-review.mjs review --bitbucket-pr workspace/repo#123 --publish-mode automated --automation-policy /trusted/ev-review-policy.json
+node bin/ev-ultra-review.mjs review --bitbucket-pr workspace/repo#123 --prepare --publish-mode automated --automation-policy /trusted/ev-review-policy.json --automation-policy-digest <separate-pin>
 node bin/ev-ultra-review.mjs resume <run-id>
 node bin/ev-ultra-review.mjs inspect <run-id>
 node bin/ev-ultra-review.mjs challenge <run-id> <finding-id>
@@ -1970,6 +1970,7 @@ Automated authority is intentionally separate from repository config. `--automat
 ```json
 {
   "schemaVersion": 1,
+  "kind": "automation_policy",
   "allowedDestinations": [{ "workspace": "example", "repository": "service" }],
   "allowedActions": [
     "bitbucket.pr.comment.inline.issue",
@@ -1977,9 +1978,15 @@ Automated authority is intentionally separate from repository config. `--automat
     "bitbucket.pr.comment.reply.correction"
   ],
   "publicationLeaseProviderId": "ci-concurrency-or-external-lease",
+  "identityBrokerCapabilityName": "existing-credential-broker",
+  "bitbucketCredentialHandleId": "existing-bitbucket-capability-handle",
+  "markerKeyHandleId": "local-marker-key-handle",
   "expectedActorUuid": "{bitbucket-account-uuid}",
   "markerKeyId": "ev-review-bot-2026-q3",
+  "acceptedMarkerKeyIds": ["ev-review-bot-2026-q3", "ev-review-bot-2026-q2"],
+  "retiredMarkerKeyIds": ["ev-review-bot-2026-q1"],
   "protectedBaseRefs": ["refs/heads/main"],
+  "trustArtifactId": "operator-automation-policy-v1",
   "expiresAt": "2026-12-31T23:59:59Z"
 }
 ```
@@ -2067,51 +2074,51 @@ The implementation is complete when all of the following are true:
 
 This table is informative tracking for the current source tree; the normative requirements above remain unchanged. `Implemented` means the local deterministic implementation and applicable tests exist. `Partial` means contracts or portions exist but the complete required flow or qualification does not. `Not implemented` means the advertised end-to-end behavior is intentionally unavailable. `External qualification required` means local code cannot establish the requirement without a configured production harness/provider.
 
-Current engineering maturity is M1 complete with substantial M2/M3 functionality. M2 is not declared complete because no production harness/model binding has passed live qualification. M4 is partial and M5 is unavailable.
+Current engineering maturity is M1 complete with substantial M2/M3 functionality. M2 is not declared complete because no production harness/model binding has passed live qualification. M4 and M5 are partial: both publication authority modes are operational through credential-free capability handoffs, while live host/lease qualification, the complete GA fault matrix, corrected-in-place replies, trusted-base-revision policy resolution, and operational ownership remain outstanding.
 
-| Criterion | Status      | Current evidence or remaining gap                                                                                                                                                                                                |
-| --------: | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|         1 | Implemented | The `.mjs` launcher verifies and imports the generated CLI bundle; review logic remains in TypeScript.                                                                                                                           |
-|         2 | Partial     | Both harnesses invoke the shared CLI for review and interactive publication handoffs; automated publication and live production qualification remain unavailable.                                                                |
-|         3 | Implemented | Reducer and workflow validators prevent skipped predecessors and incomplete finalization.                                                                                                                                        |
-|         4 | Partial     | Hash-chained review and interactive publication intent, approval, lease, action, recovery, and result events are wired; automated authority is not.                                                                              |
-|         5 | Implemented | Ledger recovery, crash-fragment quarantine, checkpoint adoption, audit, and resume behavior have tests.                                                                                                                          |
-|         6 | Implemented | Coverage units and applicable dimension dispositions are validated before advancement.                                                                                                                                           |
-|         7 | Partial     | Language/domain policy detection and deterministic TypeScript, frontend, Java, Python, Go, API, mobile, dependency, unknown, and multi-package fixtures exist; live behavioral qualification remains.                            |
-|         8 | Implemented | PR-title Jira keys are deterministic, mandatory, provenance-bound, and cannot silently degrade.                                                                                                                                  |
-|         9 | Partial     | Local PR repository/base/head verification and publication-time fresh head/title handoffs are implemented; production host qualification remains.                                                                                |
-|        10 | Implemented | Candidate and finding schemas require resolvable reviewed evidence and verification dispositions.                                                                                                                                |
-|        11 | Partial     | Blocking-proof contracts and fail-closed decisions exist, but complete proof-route execution and qualification remain outstanding.                                                                                               |
-|        12 | Partial     | Review orchestration plans supported checks and executes them through an injected qualified snapshot runtime; no production-qualified executor is bundled.                                                                       |
-|        13 | Partial     | Clean fixtures avoid fabricated findings and the interactive handoff can emit only the exact gated clean comment; live qualification remains.                                                                                    |
-|        14 | Implemented | The CLI does not install reviewed-project dependencies and command execution fails closed on untrusted or unqualified requests.                                                                                                  |
-|        15 | Partial     | Operator-pinned interactive identity/approval authority, exact preview, typed approval, HMAC actions, lease-first preflight, and durable result flow are operational; automated policy authority is absent.                      |
-|        16 | Implemented | Strict host-artifact schemas reject unavailable, incomplete, unknown, credential-bearing, and digest-drifted inputs.                                                                                                             |
-|        17 | Implemented | Generated Copilot/OpenCode packages share canonical skill bodies and equivalent agent roles, enforced by packaging tests.                                                                                                        |
-|        18 | Implemented | Invalid worker artifacts produce same-stage feedback and exhaust durable bounded retry budgets without advancing.                                                                                                                |
-|        19 | Implemented | Challenge and Jira-refresh flows preserve revisions, invalidate dependent stages, and require fresh analyzer/verifier artifacts.                                                                                                 |
-|        20 | Partial     | Unit/integration/security/harness suites include publication drift, expiry, fencing, incomplete-scan, response-loss, and multi-action cases; the full live/GA thresholds remain outstanding.                                     |
-|        21 | Implemented | Canonical skills are structurally validated and host capabilities cross the strict normalized artifact boundary.                                                                                                                 |
-|        22 | Partial     | Redaction, output validation, deterministic secret scenarios, and log tests exist; full live/eval snapshot qualification remains.                                                                                                |
-|        23 | Implemented | Worker packets carry bounded attempt epochs and rotating UUID fencing tokens; superseded responses are rejected before any ledger append, and retry history remains durable.                                                     |
-|        24 | Partial     | Unknown responses emit a newly fenced read-only recovery preflight; exact actor/body adoption, stale-response rejection, and response-loss recovery are tested, but production recovery is not qualified.                        |
-|        25 | Implemented | OpenCode ownership-manifest installation, collision, upgrade, preservation, and uninstall behavior is tested.                                                                                                                    |
-|        26 | Partial     | Canonically ordered actions are unlocked one at a time after fresh lease scans, with one exact inline Conventional Comment per finding; live Bitbucket execution remains host-owned and unqualified.                             |
-|        27 | Partial     | Clean-comment eligibility is fail-closed and operational through the exact interactive packet handoff; live host qualification remains.                                                                                          |
-|        28 | Implemented | Every title-derived Jira criterion requires a strict analyzer and independent verifier disposition before finalization.                                                                                                          |
-|        29 | Partial     | Same-head title/Jira-decision drift is checked during preparation and every lease preflight/execution response; production host timing qualification remains.                                                                    |
-|        30 | Implemented | Capability names are host-defined while credential-free strict host artifacts are the only accepted deterministic boundary.                                                                                                      |
-|        31 | Partial     | Interactive authority is reconstructed from pinned trust, durable intent/identity/approval artifacts, HMAC markers, recorded preflight leases, and one-action packets; automation and production lease qualification are absent. |
-|        32 | Implemented | Clean build/package and temporary-home Copilot/OpenCode lifecycle tests verify generated assets and ownership behavior.                                                                                                          |
-|        33 | Partial     | Canonical digests, immutable analysis snapshots, exact argv policy, disposable worktrees, and injected qualified check execution are orchestrated; production sandbox qualification remains external.                            |
-|        34 | Implemented | Jira ADF pointers, criterion digests, ambiguity blocking, and authoritative refresh are implemented and tested.                                                                                                                  |
-|        35 | Partial     | Allowlisted operational metrics and ledger reconciliation exist; complete per-binding/live qualification and release secret scans remain.                                                                                        |
+| Criterion | Status      | Current evidence or remaining gap                                                                                                                                                                                                         |
+| --------: | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|         1 | Implemented | The `.mjs` launcher verifies and imports the generated CLI bundle; review logic remains in TypeScript.                                                                                                                                    |
+|         2 | Partial     | Both harnesses invoke the shared CLI for review plus interactive and automated publication handoffs; live production qualification remains unavailable.                                                                                   |
+|         3 | Implemented | Reducer and workflow validators prevent skipped predecessors and incomplete finalization.                                                                                                                                                 |
+|         4 | Partial     | Hash-chained review, both authority modes, intent, approval/authorization, lease, action, correction, recovery, and result events are wired; live operational qualification remains.                                                      |
+|         5 | Implemented | Ledger recovery, crash-fragment quarantine, checkpoint adoption, audit, and resume behavior have tests.                                                                                                                                   |
+|         6 | Implemented | Coverage units and applicable dimension dispositions are validated before advancement.                                                                                                                                                    |
+|         7 | Partial     | Language/domain policy detection and deterministic TypeScript, frontend, Java, Python, Go, API, mobile, dependency, unknown, and multi-package fixtures exist; live behavioral qualification remains.                                     |
+|         8 | Implemented | PR-title Jira keys are deterministic, mandatory, provenance-bound, and cannot silently degrade.                                                                                                                                           |
+|         9 | Partial     | Local PR repository/base/head verification and publication-time fresh head/title handoffs are implemented; production host qualification remains.                                                                                         |
+|        10 | Implemented | Candidate and finding schemas require resolvable reviewed evidence and verification dispositions.                                                                                                                                         |
+|        11 | Partial     | Blocking-proof contracts and fail-closed decisions exist, but complete proof-route execution and qualification remain outstanding.                                                                                                        |
+|        12 | Partial     | Review orchestration plans supported checks and executes them through an injected qualified snapshot runtime; no production-qualified executor is bundled.                                                                                |
+|        13 | Partial     | Clean fixtures avoid fabricated findings and the interactive handoff can emit only the exact gated clean comment; live qualification remains.                                                                                             |
+|        14 | Implemented | The CLI does not install reviewed-project dependencies and command execution fails closed on untrusted or unqualified requests.                                                                                                           |
+|        15 | Partial     | Operator-pinned interactive and automated identity authority, exact intents, typed approval/policy authorization, HMAC actions, lease-first preflight, and durable result flow are operational; live host qualification remains.          |
+|        16 | Implemented | Strict host-artifact schemas reject unavailable, incomplete, unknown, credential-bearing, and digest-drifted inputs.                                                                                                                      |
+|        17 | Implemented | Generated Copilot/OpenCode packages share canonical skill bodies and equivalent agent roles, enforced by packaging tests.                                                                                                                 |
+|        18 | Implemented | Invalid worker artifacts produce same-stage feedback and exhaust durable bounded retry budgets without advancing.                                                                                                                         |
+|        19 | Implemented | Challenge and Jira-refresh flows preserve revisions, invalidate dependent stages, and require fresh analyzer/verifier artifacts.                                                                                                          |
+|        20 | Partial     | Unit/integration/security/harness suites include policy pinning, expiry, rotation, correction, lease conformance, drift, fencing, incomplete-scan, response-loss, and multi-action cases; full live/GA thresholds remain.                 |
+|        21 | Implemented | Canonical skills are structurally validated and host capabilities cross the strict normalized artifact boundary.                                                                                                                          |
+|        22 | Partial     | Redaction, output validation, deterministic secret scenarios, and log tests exist; full live/eval snapshot qualification remains.                                                                                                         |
+|        23 | Implemented | Worker packets carry bounded attempt epochs and rotating UUID fencing tokens; superseded responses are rejected before any ledger append, and retry history remains durable.                                                              |
+|        24 | Partial     | Unknown responses emit a newly fenced read-only recovery preflight; exact actor/body or accepted prior-key marker adoption, retired-key/stale-response rejection, and response-loss recovery are tested; production remains unqualified.  |
+|        25 | Implemented | OpenCode ownership-manifest installation, collision, upgrade, preservation, and uninstall behavior is tested.                                                                                                                             |
+|        26 | Partial     | Canonically ordered actions are unlocked one at a time after fresh lease scans, with one exact inline Conventional Comment per finding and ledger-resolved withdrawal replies; corrected-in-place replies and live execution remain.      |
+|        27 | Partial     | Clean-comment eligibility is fail-closed and operational through the exact interactive packet handoff; live host qualification remains.                                                                                                   |
+|        28 | Implemented | Every title-derived Jira criterion requires a strict analyzer and independent verifier disposition before finalization.                                                                                                                   |
+|        29 | Partial     | Same-head title/Jira-decision drift is checked during preparation and every lease preflight/execution response; production host timing qualification remains.                                                                             |
+|        30 | Implemented | Capability names are host-defined while credential-free strict host artifacts are the only accepted deterministic boundary.                                                                                                               |
+|        31 | Partial     | Both authority modes reconstruct pinned trust and durable identity/approval records, use HMAC markers, accepted/retired key sets, stable keys, recorded preflight leases, and one-action packets; production lease qualification remains. |
+|        32 | Implemented | Clean build/package and temporary-home Copilot/OpenCode lifecycle tests verify generated assets and ownership behavior.                                                                                                                   |
+|        33 | Partial     | Canonical digests, immutable analysis snapshots, exact argv policy, disposable worktrees, and injected qualified check execution are orchestrated; production sandbox qualification remains external.                                     |
+|        34 | Implemented | Jira ADF pointers, criterion digests, ambiguity blocking, and authoritative refresh are implemented and tested.                                                                                                                           |
+|        35 | Partial     | Allowlisted operational metrics and ledger reconciliation exist; complete per-binding/live qualification and release secret scans remain.                                                                                                 |
 
 ## 26. Implementation phases
 
 The 35 criteria above are the GA bar, not a requirement to build every subsystem before demonstrating value. Intermediate milestones may ship internally only within the following authority limits:
 
-Current status: M1 complete; M2, M3, and M4 partial; M5 unavailable. See section 25.1 for criterion-level evidence and gaps.
+Current status: M1 complete; M2, M3, M4, and M5 partial. See section 25.1 for criterion-level evidence and gaps.
 
 | Milestone                 | Demoable outcome                                                                                                                                        | Explicitly unavailable                                           |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |

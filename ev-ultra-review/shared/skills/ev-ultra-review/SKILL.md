@@ -52,4 +52,6 @@ If EV reports `retry_same_step`, pass the recorded feedback artifact to the same
 
 For an explicit interactive publication request, follow the [publication handoff contract](references/publication-handoff.md). The coordinator may transfer only EV's exact read-only preflight or one-action execution packet and the matching credential-free capability response. It cannot approve for the user, edit a payload, supply a destination override, expose a marker key, or blind-retry an ambiguous write.
 
+For an explicit operator-configured automated publication request, follow the [automated publication handoff contract](references/automated-publication.md). Load the separately pinned outside-worktree policy before host artifacts, never create or broaden authority on the user's behalf, and revalidate that policy for every continuation.
+
 Do not bypass a blocked CLI operation by manually creating run files or composing a review that claims EV completed.

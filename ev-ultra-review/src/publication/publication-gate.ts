@@ -3,6 +3,7 @@ import { canonicalDigest } from "../security/canonical-digest.js"
 import type { ReviewResult } from "../review/renderer.js"
 import { renderFindingComment, serializeComment } from "./conventional-comments.js"
 import { validateOutput } from "../security/redaction.js"
+import { actionPermission, type TrustedAutomationPolicy } from "./automation-policy.js"
 
 export interface PublicationIdentity {
   expectedActorUuid: string
@@ -22,9 +23,75 @@ export interface PublicationAction {
   findingId?: string
   path?: string
   line?: number
+  parentCommentId?: string
+  supersedesPublicationKey?: string
+  correctionKind?: "withdrawn" | "corrected"
   body: string
   publicationKey: string
   payloadDigest: string
+}
+
+export const prepareCorrectionIntent = (input: {
+  destination: PublicationIntent["destination"]
+  headSha: string
+  titleDigest: string
+  reviewRevision: number
+  identity: PublicationIdentity
+  prior: {
+    findingId: string
+    publicationKey: string
+    payloadDigest: string
+    remoteCommentId: string
+  }
+  correctionKind: "withdrawn" | "corrected"
+  explanation: string
+  evidenceDigests: string[]
+}): PublicationIntent => {
+  const explanation = input.explanation.trim()
+
+  if (!explanation || validateOutput(explanation).length) {
+    throw new Error("Correction explanation is empty or unsafe")
+  }
+
+  const body = `issue (non-blocking): Review correction\n\nThis finding is ${input.correctionKind}. ${explanation}`
+
+  if (validateOutput(body).length) {
+    throw new Error("Correction reply contains unsafe output")
+  }
+
+  const publicationKey = canonicalDigest.json("ev.publication-key.v1", {
+    destination: input.destination,
+    headSha: input.headSha,
+    kind: "reply_create",
+    parentCommentId: input.prior.remoteCommentId,
+    supersedesPublicationKey: input.prior.publicationKey,
+    findingId: input.prior.findingId,
+    correctionKind: input.correctionKind
+  })
+  const action: PublicationAction = {
+    kind: "reply_create",
+    findingId: input.prior.findingId,
+    parentCommentId: input.prior.remoteCommentId,
+    supersedesPublicationKey: input.prior.publicationKey,
+    correctionKind: input.correctionKind,
+    body,
+    publicationKey,
+    payloadDigest: canonicalDigest.json("ev.publication-payload.v1", body)
+  }
+  const base = {
+    destination: input.destination,
+    headSha: input.headSha,
+    titleDigest: input.titleDigest,
+    reviewRevision: input.reviewRevision,
+    actions: [action],
+    evidenceDigests: [...new Set([...input.evidenceDigests, input.prior.payloadDigest])],
+    publicationIdentityDigest: input.identity.identityDigest
+  }
+
+  return {
+    ...base,
+    intentDigest: canonicalDigest.json("ev.publication-intent.v1", base, "ev.publication-intent.v1")
+  }
 }
 
 export interface PublicationIntent {
@@ -50,20 +117,6 @@ export interface InteractiveApproval {
   expiresAt: string
   userProvenanceArtifactId: string
   approvalDigest: string
-}
-
-export interface TrustedAutomationPolicy {
-  schemaVersion: 1
-  allowedDestinations: Array<{ workspace: string; repository: string }>
-  allowedActions: string[]
-  publicationLeaseProviderId: string
-  expectedActorUuid: string
-  markerKeyId: string
-  protectedBaseRefs: string[]
-  expiresAt?: string
-  policyDigest: string
-  trustArtifactId: string
-  source: "explicit_cli_path" | "trusted_base_revision"
 }
 
 const authorizedPublicationBrand: unique symbol = Symbol("AuthorizedPublication")
@@ -206,7 +259,10 @@ export class PublicationGate {
             item.repository === intent.destination.repository
         ) ||
         authority.expectedActorUuid !== identity.expectedActorUuid ||
-        authority.markerKeyId !== identity.markerKeyId
+        authority.markerKeyId !== identity.markerKeyId ||
+        intent.actions.some(
+          (action) => !authority.allowedActions.includes(actionPermission(action.kind))
+        )
       ) {
         throw new Error("Automation policy does not authorize destination or identity")
       }

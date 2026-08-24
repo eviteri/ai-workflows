@@ -57,7 +57,9 @@ import {
 import {
   PublicationGate,
   createInteractiveApproval,
+  prepareCorrectionIntent,
   prepareIntent,
+  type PublicationIdentity,
   type PublicationIntent
 } from "../publication/publication-gate.js"
 import {
@@ -80,6 +82,12 @@ import {
   assertTrustedPublicationIdentity,
   parsePublicationTrustPolicy
 } from "../publication/publication-trust.js"
+import {
+  assertAutomationIdentity,
+  assertAutomationIntent,
+  parseTrustedAutomationPolicy,
+  type TrustedAutomationPolicy
+} from "../publication/automation-policy.js"
 
 interface PreparedReview {
   title: string
@@ -230,6 +238,7 @@ export class ReviewService {
     hostArtifacts: unknown[]
     runId?: string
     workerMode: "harness"
+    automationPolicy?: TrustedAutomationPolicy
   }): Promise<PreparedHarnessReview>
 
   async reviewPullRequest(input: {
@@ -237,6 +246,7 @@ export class ReviewService {
     hostArtifacts: unknown[]
     runId?: string
     workerMode?: "built_in"
+    automationPolicy?: TrustedAutomationPolicy
   }): Promise<ReviewResult>
 
   async reviewPullRequest(input: {
@@ -244,13 +254,25 @@ export class ReviewService {
     hostArtifacts: unknown[]
     runId?: string
     workerMode?: "built_in" | "harness"
+    automationPolicy?: TrustedAutomationPolicy
   }): Promise<ReviewResult | PreparedHarnessReview> {
     const coordinates = parseBitbucketPrCoordinates(input.coordinates)
 
     return this.review({
       ...(input.runId ? { runId: input.runId } : {}),
       workerMode: input.workerMode ?? "built_in",
-      sourcePlan: { kind: "bitbucket_pr", coordinates },
+      sourcePlan: {
+        kind: "bitbucket_pr",
+        coordinates,
+        ...(input.automationPolicy
+          ? {
+              publicationMode: "automated",
+              automationPolicyDigest: input.automationPolicy.policyDigest,
+              automationPolicyPathDigest: input.automationPolicy.canonicalPathDigest
+            }
+          : {})
+      },
+      ...(input.automationPolicy ? { automationPolicy: input.automationPolicy } : {}),
       prepare: () => {
         const hostArtifacts = input.hostArtifacts.map(parseHostArtifactInput)
         const accepted = validatePullRequestHostArtifacts(coordinates, hostArtifacts)
@@ -333,7 +355,8 @@ export class ReviewService {
     runId: string,
     freshBitbucketArtifact: unknown,
     identityValue: unknown,
-    trustPolicyValue: unknown
+    trustPolicyValue: unknown,
+    options: { correctionFindingId?: string } = {}
   ): Promise<PreparedPublication> {
     const state = await this.store.state(runId)
 
@@ -352,9 +375,37 @@ export class ReviewService {
     }
 
     const identityArtifact = parsePublicationIdentityArtifact(identityValue)
-    const trustPolicy = parsePublicationTrustPolicy(trustPolicyValue)
+    const automated = identityArtifact.trustSource === "automation_policy_broker"
+    const automationPolicyWasLoaded = (await this.store.events(runId)).some(
+      (event) => event.type === "automation_policy_loaded"
+    )
 
-    assertTrustedPublicationIdentity(trustPolicy, identityArtifact)
+    if (automated !== automationPolicyWasLoaded) {
+      throw new Error("Publication authority mode does not match the review bootstrap")
+    }
+
+    const trustPolicy = automated
+      ? parseTrustedAutomationPolicy(trustPolicyValue)
+      : parsePublicationTrustPolicy(trustPolicyValue)
+
+    if (automated) {
+      const automationPolicy = trustPolicy as TrustedAutomationPolicy
+
+      assertAutomationIdentity(automationPolicy, identityArtifact)
+      const loadedPolicy = await this.latestEventArtifact<TrustedAutomationPolicy>(
+        runId,
+        "automation_policy_loaded"
+      )
+
+      if (loadedPolicy.value.policyDigest !== automationPolicy.policyDigest) {
+        throw new Error("Publication automation policy differs from the bootstrap trust policy")
+      }
+    } else {
+      assertTrustedPublicationIdentity(
+        trustPolicy as ReturnType<typeof parsePublicationTrustPolicy>,
+        identityArtifact
+      )
+    }
 
     if (hostArtifact.provenance.harness !== identityArtifact.provenance.harness) {
       throw new Error("Publication identity and fresh PR state must originate from one harness")
@@ -439,26 +490,57 @@ export class ReviewService {
 
     const changedPaths = new Map(fresh.diffstat.map((item) => [item.path, item.status]))
 
-    for (const finding of review.findings) {
-      if (
-        finding.location.side !== "new" ||
-        finding.location.revision.kind !== "commit" ||
-        finding.location.revision.commitSha !== fresh.headSha ||
-        !changedPaths.has(finding.location.path) ||
-        ["deleted", "binary"].includes(changedPaths.get(finding.location.path) as string)
-      ) {
-        throw new Error(`Finding ${finding.id} does not have a fresh publishable inline coordinate`)
+    if (!options.correctionFindingId) {
+      for (const finding of review.findings) {
+        if (
+          finding.location.side !== "new" ||
+          finding.location.revision.kind !== "commit" ||
+          finding.location.revision.commitSha !== fresh.headSha ||
+          !changedPaths.has(finding.location.path) ||
+          ["deleted", "binary"].includes(changedPaths.get(finding.location.path) as string)
+        ) {
+          throw new Error(
+            `Finding ${finding.id} does not have a fresh publishable inline coordinate`
+          )
+        }
       }
     }
 
     const identity = publicationIdentityFromArtifact(identityArtifact)
-    const intent = prepareIntent(
-      review,
-      destination,
-      freshTitleDecision.titleDigest,
-      identity,
-      state.reviewRevision
-    )
+    const intent = options.correctionFindingId
+      ? await this.prepareWithdrawnFindingCorrection({
+          runId,
+          findingId: options.correctionFindingId,
+          destination,
+          headSha: fresh.headSha,
+          titleDigest: freshTitleDecision.titleDigest,
+          reviewRevision: state.reviewRevision,
+          identity,
+          evidenceDigests: state.stages.verify_and_check.artifactIds
+        })
+      : prepareIntent(
+          review,
+          destination,
+          freshTitleDecision.titleDigest,
+          identity,
+          state.reviewRevision
+        )
+
+    if (automated) {
+      if (!fresh.baseRef) {
+        throw new Error("Automated publication requires the Bitbucket destination base ref")
+      }
+
+      const automationPolicy = trustPolicy as TrustedAutomationPolicy
+
+      assertAutomationIntent(
+        automationPolicy,
+        intent,
+        fresh.baseRef,
+        automationPolicy.publicationLeaseProviderId
+      )
+    }
+
     const hostRecord = await this.store.putArtifact(runId, "publication-fresh-state", hostArtifact)
     const identityRecord = await this.store.putArtifact(
       runId,
@@ -466,13 +548,18 @@ export class ReviewService {
       identityArtifact
     )
     const intentRecord = await this.store.putArtifact(runId, "publication-intent", intent)
-    const trustRecord = await this.store.putArtifact(runId, "publication-trust-policy", trustPolicy)
+    const trustRecord = await this.store.putArtifact(
+      runId,
+      automated ? "automation-policy" : "publication-trust-policy",
+      trustPolicy
+    )
     const preparation = await this.store.putArtifact(runId, "publication-preparation", {
       intentArtifactId: intentRecord.artifactId,
       identityArtifactId: identityRecord.artifactId,
       trustPolicyArtifactId: trustRecord.artifactId,
       freshStateArtifactId: hostRecord.artifactId,
-      harness: identityArtifact.provenance.harness
+      harness: identityArtifact.provenance.harness,
+      authorityMode: automated ? "automated" : "interactive"
     })
     const append = this.appender(runId, state.reviewRevision)
 
@@ -588,7 +675,118 @@ export class ReviewService {
     return { runId, packetPath, packetDigest: packet.packetDigest }
   }
 
-  async submitPublication(runId: string, responseValue: unknown): Promise<PublicationSubmission> {
+  async authorizeAutomatedPublication(
+    runId: string,
+    intentDigest: string,
+    markerKey: Uint8Array
+  ): Promise<ApprovedPublication> {
+    const state = await this.store.state(runId)
+
+    if (!state.finalized || state.stale || state.publication.status !== "prepared") {
+      throw new Error("Automated publication requires the fresh prepared intent")
+    }
+
+    const preparation = await this.latestEventArtifact<{
+      intentArtifactId: string
+      identityArtifactId: string
+      trustPolicyArtifactId: string
+      harness: "copilot" | "opencode"
+      authorityMode: "interactive" | "automated"
+    }>(runId, "publication_prepared")
+
+    if (preparation.value.authorityMode !== "automated") {
+      throw new Error("Prepared publication is not authorized for automated mode")
+    }
+
+    const intentRecord = await this.store.getArtifact<PublicationIntent>(
+      runId,
+      preparation.value.intentArtifactId
+    )
+    const identityRecord = await this.store.getArtifact<PublicationIdentityArtifact>(
+      runId,
+      preparation.value.identityArtifactId
+    )
+    const policyRecord = await this.store.getArtifact<TrustedAutomationPolicy>(
+      runId,
+      preparation.value.trustPolicyArtifactId
+    )
+    const policy = parseTrustedAutomationPolicy(policyRecord.value)
+    const identityArtifact = parsePublicationIdentityArtifact(identityRecord.value)
+    const identity = publicationIdentityFromArtifact(identityArtifact)
+    const intent = intentRecord.value
+
+    if (
+      intent.intentDigest !== intentDigest ||
+      policy.policyDigest !== identity.trustPolicyDigest
+    ) {
+      throw new Error("Automated authority does not match the prepared intent or identity")
+    }
+
+    const authorization = new PublicationGate().approve(intent, identity, policy)
+    const authorizationPayload = {
+      authority: "automation_policy" as const,
+      policyDigest: policy.policyDigest,
+      trustArtifactId: policy.trustArtifactId,
+      authorizationArtifactId: authorization.authorizationArtifactId,
+      publicationIdentityDigest: authorization.publicationIdentityDigest,
+      intentDigest: authorization.intentDigest,
+      payloadDigests: intent.actions.map((action) => action.payloadDigest),
+      replayTokenDigest: authorization.replayTokenDigest
+    }
+    const policyAuthorizationDigest = canonicalDigest.json(
+      "ev.publication-policy-authorization.v1",
+      authorizationPayload
+    )
+    const authorizationRecord = await this.store.putArtifact(
+      runId,
+      "publication-policy-authorization",
+      { ...authorizationPayload, policyAuthorizationDigest }
+    )
+    const append = this.appender(runId, state.reviewRevision)
+
+    await append({
+      type: "publication_policy_authorized",
+      stepId: "publication",
+      attempt: 1,
+      artifactIds: [authorizationRecord.artifactId, policyRecord.artifactId],
+      payloadArtifactId: authorizationRecord.artifactId,
+      payloadDigest: authorizationRecord.digest
+    })
+    const executionTemplate = createPublicationExecutionPacket({
+      runId,
+      reviewRevision: state.reviewRevision,
+      harness: preparation.value.harness,
+      intent,
+      approval: { approvalDigest: policyAuthorizationDigest },
+      identity,
+      markerKey
+    })
+    const packet = createPublicationPreflightPacket({ execution: executionTemplate })
+    const packetRecord = await this.store.putArtifact(runId, "publication-preflight-packet", packet)
+
+    await append({
+      type: "publication_preflight_requested",
+      stepId: "publication",
+      attempt: 1,
+      attemptEpoch: packet.attemptEpoch,
+      artifactIds: [packetRecord.artifactId],
+      payloadArtifactId: packetRecord.artifactId,
+      payloadDigest: packetRecord.digest
+    })
+    const packetPath = await this.store.writeRunFile(
+      runId,
+      "publication-preflight-packet.json",
+      `${JSON.stringify(packet, null, 2)}\n`
+    )
+
+    return { runId, packetPath, packetDigest: packet.packetDigest }
+  }
+
+  async submitPublication(
+    runId: string,
+    responseValue: unknown,
+    currentAutomationPolicy?: TrustedAutomationPolicy
+  ): Promise<PublicationSubmission> {
     const state = await this.store.state(runId)
 
     if (
@@ -603,7 +801,30 @@ export class ReviewService {
 
     const preparation = await this.latestEventArtifact<{
       identityArtifactId: string
+      trustPolicyArtifactId: string
+      authorityMode: "interactive" | "automated"
     }>(runId, "publication_prepared")
+
+    if (preparation.value.authorityMode === "automated") {
+      if (!currentAutomationPolicy) {
+        throw new Error("Automated publication continuation requires the pinned automation policy")
+      }
+
+      const currentPolicy = parseTrustedAutomationPolicy(currentAutomationPolicy)
+      const storedPolicy = await this.store.getArtifact<TrustedAutomationPolicy>(
+        runId,
+        preparation.value.trustPolicyArtifactId
+      )
+
+      if (
+        currentPolicy.policyDigest !== storedPolicy.value.policyDigest ||
+        currentPolicy.canonicalPathDigest !== storedPolicy.value.canonicalPathDigest ||
+        (currentPolicy.expiresAt && new Date(currentPolicy.expiresAt) <= new Date())
+      ) {
+        throw new Error("Automated publication policy expired or drifted")
+      }
+    }
+
     const identityRecord = await this.store.getArtifact<PublicationIdentityArtifact>(
       runId,
       preparation.value.identityArtifactId
@@ -611,19 +832,58 @@ export class ReviewService {
     const identity = publicationIdentityFromArtifact(
       parsePublicationIdentityArtifact(identityRecord.value)
     )
+    const markerTrust = currentAutomationPolicy
+      ? {
+          acceptedMarkerKeyIds: currentAutomationPolicy.acceptedMarkerKeyIds,
+          retiredMarkerKeyIds: currentAutomationPolicy.retiredMarkerKeyIds
+        }
+      : { acceptedMarkerKeyIds: [identity.markerKeyId], retiredMarkerKeyIds: [] }
 
-    if (state.publication.status === "preflight_requested") {
-      return this.submitPublicationPreflight(runId, responseValue, identity.expectedActorUuid)
+    if (["preflight_requested", "preflight_leased"].includes(state.publication.status)) {
+      return this.submitPublicationPreflight(
+        runId,
+        responseValue,
+        identity.expectedActorUuid,
+        markerTrust
+      )
     }
 
     return this.submitPublicationExecution(runId, responseValue, identity.expectedActorUuid)
   }
 
-  async resumePublication(runId: string): Promise<ResumedPublication> {
+  async resumePublication(
+    runId: string,
+    currentAutomationPolicy?: TrustedAutomationPolicy
+  ): Promise<ResumedPublication> {
     const state = await this.store.state(runId)
 
     if (state.publication.status !== "preflight_validated" || state.stale) {
       throw new Error("Publication transition recovery requires a validated fresh preflight")
+    }
+
+    const preparation = await this.latestEventArtifact<{
+      identityArtifactId: string
+      trustPolicyArtifactId: string
+      authorityMode: "interactive" | "automated"
+    }>(runId, "publication_prepared")
+
+    if (preparation.value.authorityMode === "automated") {
+      if (!currentAutomationPolicy) {
+        throw new Error("Automated publication resume requires the pinned automation policy")
+      }
+
+      const currentPolicy = parseTrustedAutomationPolicy(currentAutomationPolicy)
+      const storedPolicy = await this.store.getArtifact<TrustedAutomationPolicy>(
+        runId,
+        preparation.value.trustPolicyArtifactId
+      )
+
+      if (
+        currentPolicy.policyDigest !== storedPolicy.value.policyDigest ||
+        currentPolicy.canonicalPathDigest !== storedPolicy.value.canonicalPathDigest
+      ) {
+        throw new Error("Automated publication resume policy expired or drifted")
+      }
     }
 
     const packetRecord = await this.latestEventArtifact<PublicationPreflightPacket>(
@@ -636,10 +896,6 @@ export class ReviewService {
       "publication_preflight_completed"
     )
     const leaseRecord = await this.latestEventArtifact<unknown>(runId, "publication_lease_acquired")
-    const preparation = await this.latestEventArtifact<{ identityArtifactId: string }>(
-      runId,
-      "publication_prepared"
-    )
     const identityRecord = await this.store.getArtifact<PublicationIdentityArtifact>(
       runId,
       preparation.value.identityArtifactId
@@ -650,7 +906,13 @@ export class ReviewService {
     const response = validatePublicationPreflightResponse(
       packet,
       responseRecord.value,
-      identity.expectedActorUuid
+      identity.expectedActorUuid,
+      currentAutomationPolicy
+        ? {
+            acceptedMarkerKeyIds: currentAutomationPolicy.acceptedMarkerKeyIds,
+            retiredMarkerKeyIds: currentAutomationPolicy.retiredMarkerKeyIds
+          }
+        : { acceptedMarkerKeyIds: [identity.markerKeyId], retiredMarkerKeyIds: [] }
     )
     const append = this.appender(runId, state.reviewRevision)
 
@@ -833,7 +1095,8 @@ export class ReviewService {
   private async submitPublicationPreflight(
     runId: string,
     responseValue: unknown,
-    expectedActorUuid: string
+    expectedActorUuid: string,
+    markerTrust: { acceptedMarkerKeyIds: string[]; retiredMarkerKeyIds: string[] }
   ): Promise<PublicationSubmission> {
     const state = await this.store.state(runId)
     const packetRecord = await this.latestEventArtifact<PublicationPreflightPacket>(
@@ -841,7 +1104,12 @@ export class ReviewService {
       "publication_preflight_requested"
     )
     const packet = publicationPreflightPacketSchema.parse(packetRecord.value)
-    const response = validatePublicationPreflightResponse(packet, responseValue, expectedActorUuid)
+    const response = validatePublicationPreflightResponse(
+      packet,
+      responseValue,
+      expectedActorUuid,
+      markerTrust
+    )
     const responseRecord = await this.store.putArtifact(
       runId,
       "publication-preflight-response",
@@ -2097,6 +2365,7 @@ export class ReviewService {
     runId?: string
     workerMode?: "built_in" | "harness"
     sourcePlan: unknown
+    automationPolicy?: TrustedAutomationPolicy
     prepare: () => PreparedReview | Promise<PreparedReview>
   }): Promise<ReviewResult | PreparedHarnessReview> {
     const runId = input.runId ?? randomUUID()
@@ -2115,6 +2384,23 @@ export class ReviewService {
       payloadArtifactId: bootstrap.artifactId,
       payloadDigest: bootstrap.digest
     })
+    let automationPolicyArtifactId: string | undefined
+
+    if (input.automationPolicy) {
+      const policy = parseTrustedAutomationPolicy(input.automationPolicy)
+      const policyRecord = await this.store.putArtifact(runId, "automation-policy", policy)
+
+      automationPolicyArtifactId = policyRecord.artifactId
+      await append({
+        type: "automation_policy_loaded",
+        stepId: "bootstrap",
+        attempt: 1,
+        artifactIds: [policyRecord.artifactId],
+        payloadArtifactId: policyRecord.artifactId,
+        payloadDigest: policyRecord.digest
+      })
+    }
+
     const prepared = await input.prepare()
     const title = decideJiraTitle(prepared.title)
     const titleArtifact = await this.store.putArtifact(runId, "jira-title-decision", title)
@@ -2141,7 +2427,8 @@ export class ReviewService {
       feedback: config.feedback,
       requiredJiraKeys: [...title.detectedKeys, ...prepared.explicitJiraKeys],
       hostArtifactIds: hostArtifactRecords.map((artifact) => artifact.artifactId),
-      jiraIssueArtifactIds: jiraIssueRecords.map((artifact) => artifact.artifactId)
+      jiraIssueArtifactIds: jiraIssueRecords.map((artifact) => artifact.artifactId),
+      ...(automationPolicyArtifactId ? { automationPolicyArtifactId } : {})
     })
 
     await append({
@@ -2530,6 +2817,106 @@ export class ReviewService {
     const artifact = await this.store.getArtifact<T>(runId, event.payloadArtifactId)
 
     return { artifactId: artifact.artifactId, digest: artifact.digest, value: artifact.value }
+  }
+
+  private async prepareWithdrawnFindingCorrection(input: {
+    runId: string
+    findingId: string
+    destination: PublicationIntent["destination"]
+    headSha: string
+    titleDigest: string
+    reviewRevision: number
+    identity: PublicationIdentity
+    evidenceDigests: string[]
+  }): Promise<PublicationIntent> {
+    const events = await this.store.events(input.runId)
+    const challenge = [...events]
+      .reverse()
+      .find(
+        (event) =>
+          event.type === "challenge_received" &&
+          event.subcheckId === input.findingId &&
+          event.reviewRevision < input.reviewRevision
+      )
+
+    if (!challenge) {
+      throw new Error("Corrective publication requires a recorded challenge for the finding")
+    }
+
+    const currentReview = this.parseStoredReview(
+      JSON.parse(await readFile(path.join(this.store.runDir(input.runId), "review.json"), "utf8"))
+    )
+
+    if (currentReview.findings.some((finding) => finding.id === input.findingId)) {
+      throw new Error("Corrective reply currently requires the challenged finding to be withdrawn")
+    }
+
+    const priorPreparationEvent = [...events]
+      .reverse()
+      .find(
+        (event) =>
+          event.type === "publication_prepared" && event.reviewRevision < input.reviewRevision
+      )
+
+    if (!priorPreparationEvent?.payloadArtifactId) {
+      throw new Error("Corrective reply cannot resolve the prior publication intent")
+    }
+
+    const priorPreparation = await this.store.getArtifact<{ intentArtifactId: string }>(
+      input.runId,
+      priorPreparationEvent.payloadArtifactId
+    )
+    const priorIntent = await this.store.getArtifact<PublicationIntent>(
+      input.runId,
+      priorPreparation.value.intentArtifactId
+    )
+    const priorAction = priorIntent.value.actions.find(
+      (action) => action.findingId === input.findingId && action.kind === "inline_create"
+    )
+
+    if (!priorAction) {
+      throw new Error("Corrective reply cannot resolve the prior published finding action")
+    }
+
+    const remoteEvent = [...events]
+      .reverse()
+      .find(
+        (event) =>
+          event.reviewRevision < input.reviewRevision &&
+          event.subcheckId === priorAction.publicationKey &&
+          ["publication_comment_completed", "publication_action_adopted"].includes(event.type)
+      )
+
+    if (!remoteEvent?.payloadArtifactId) {
+      throw new Error("Corrective reply requires a durable prior remote comment result")
+    }
+
+    const remoteResult = await this.store.getArtifact<{
+      remoteComment?: { id: string }
+    }>(input.runId, remoteEvent.payloadArtifactId)
+    const remoteCommentId = remoteResult.value.remoteComment?.id
+
+    if (!remoteCommentId) {
+      throw new Error("Corrective reply prior result does not contain a remote comment ID")
+    }
+
+    return prepareCorrectionIntent({
+      destination: input.destination,
+      headSha: input.headSha,
+      titleDigest: input.titleDigest,
+      reviewRevision: input.reviewRevision,
+      identity: input.identity,
+      prior: {
+        findingId: input.findingId,
+        publicationKey: priorAction.publicationKey,
+        payloadDigest: priorAction.payloadDigest,
+        remoteCommentId
+      },
+      correctionKind: "withdrawn",
+      explanation:
+        "Fresh independent revalidation after the recorded reviewer challenge no longer supports the original finding.",
+      evidenceDigests: input.evidenceDigests
+    })
   }
 
   private parseStoredReview(value: unknown): ReviewResult {

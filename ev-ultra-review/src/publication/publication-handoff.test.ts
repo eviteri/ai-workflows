@@ -272,4 +272,43 @@ describe("publication capability handoff", () => {
       ).toThrow()
     }
   })
+
+  it("adopts authenticated active/prior markers and rejects retired keys", () => {
+    const { preflight, response } = fixture()
+    const action = preflight.actions[0] as (typeof preflight.actions)[number]
+    const { responseDigest: _digest, ...base } = response
+    const rotated = createPublicationPreflightResponse({
+      ...base,
+      actionObservations: [
+        {
+          publicationKey: action.publicationKey,
+          state: "adopted",
+          remoteComment: {
+            id: "prior-comment",
+            actorUuid: "actor",
+            body: `${action.body}\n\n<!-- ev-ultra-review:prior-key-marker -->`
+          },
+          authenticatedMarker: {
+            publicationKey: action.publicationKey,
+            payloadDigest: action.payloadDigest,
+            markerKeyId: "prior-key",
+            verificationArtifactId: "credential-broker-marker-proof"
+          }
+        }
+      ]
+    })
+
+    expect(() =>
+      validatePublicationPreflightResponse(preflight, rotated, "actor", {
+        acceptedMarkerKeyIds: ["current-key", "prior-key"],
+        retiredMarkerKeyIds: []
+      })
+    ).not.toThrow()
+    expect(() =>
+      validatePublicationPreflightResponse(preflight, rotated, "actor", {
+        acceptedMarkerKeyIds: ["prior-key"],
+        retiredMarkerKeyIds: ["prior-key"]
+      })
+    ).toThrow("actor or body")
+  })
 })

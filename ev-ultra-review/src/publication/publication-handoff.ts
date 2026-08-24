@@ -32,7 +32,7 @@ const identityBaseSchema = z
     markerKeyId: z.string().min(1).max(128),
     bitbucketCredentialHandleId: z.string().min(1).max(256),
     markerKeyHandleId: z.string().min(1).max(256),
-    trustSource: z.literal("interactive_credential_broker"),
+    trustSource: z.enum(["interactive_credential_broker", "automation_policy_broker"]),
     provenanceArtifactId: z.string().min(1).max(512),
     trustPolicyDigest: digestSchema,
     trustArtifactId: z.string().min(1).max(512),
@@ -103,7 +103,10 @@ const executionActionSchema = z
         to: z.number().int().positive()
       })
       .strict()
-      .optional()
+      .optional(),
+    parentCommentId: z.string().min(1).max(256).optional(),
+    supersedesPublicationKey: digestSchema.optional(),
+    correctionKind: z.enum(["withdrawn", "corrected"]).optional()
   })
   .strict()
 
@@ -170,13 +173,23 @@ export const createPublicationExecutionPacket = (input: {
   harness: "copilot" | "opencode"
   mode?: "create_or_adopt" | "recovery_scan_only"
   intent: PublicationIntent
-  approval: InteractiveApproval
+  approval: Pick<InteractiveApproval, "approvalDigest">
   identity: PublicationIdentity
   markerKey: Uint8Array
   attemptEpoch?: number
 }): PublicationExecutionPacket => {
   if (input.markerKey.byteLength < 32) {
     throw new Error("Publication marker key must contain at least 32 bytes")
+  }
+
+  if (
+    input.intent.actions.some(
+      (action) =>
+        action.kind === "reply_create" &&
+        (!action.parentCommentId || !action.supersedesPublicationKey || !action.correctionKind)
+    )
+  ) {
+    throw new Error("Correction reply action is missing its parent or supersession provenance")
   }
 
   const actions = input.intent.actions.map((action) => {
@@ -192,6 +205,13 @@ export const createPublicationExecutionPacket = (input: {
       transmittedBody,
       ...(action.kind === "inline_create"
         ? { coordinate: { path: action.path as string, to: action.line as number } }
+        : {}),
+      ...(action.kind === "reply_create"
+        ? {
+            parentCommentId: action.parentCommentId as string,
+            supersedesPublicationKey: action.supersedesPublicationKey as string,
+            correctionKind: action.correctionKind as "withdrawn" | "corrected"
+          }
         : {})
     }
   })
@@ -484,6 +504,15 @@ const preflightObservationSchema = z
       })
       .strict()
       .optional(),
+    authenticatedMarker: z
+      .object({
+        publicationKey: digestSchema,
+        payloadDigest: digestSchema,
+        markerKeyId: z.string().min(1).max(128),
+        verificationArtifactId: z.string().min(1).max(512)
+      })
+      .strict()
+      .optional(),
     reason: z.string().min(1).max(2_000).optional()
   })
   .strict()
@@ -565,7 +594,11 @@ const assertFreshStateAndLease = (
 export const validatePublicationPreflightResponse = (
   packet: PublicationPreflightPacket,
   value: unknown,
-  expectedActorUuid: string
+  expectedActorUuid: string,
+  markerTrust: { acceptedMarkerKeyIds: string[]; retiredMarkerKeyIds: string[] } = {
+    acceptedMarkerKeyIds: [],
+    retiredMarkerKeyIds: []
+  }
 ): PublicationPreflightResponse => {
   const response = publicationPreflightResponseSchema.parse(value)
   const { responseDigest, ...base } = response
@@ -602,16 +635,28 @@ export const validatePublicationPreflightResponse = (
     ) as (typeof packet.actions)[number]
 
     if (observation.state === "adopted") {
+      const authenticatedMarker = observation.authenticatedMarker
+      const exactCurrentBody = observation.remoteComment?.body === action.transmittedBody
+      const acceptedRotatedMarker = Boolean(
+        authenticatedMarker &&
+        markerTrust.acceptedMarkerKeyIds.includes(authenticatedMarker.markerKeyId) &&
+        !markerTrust.retiredMarkerKeyIds.includes(authenticatedMarker.markerKeyId) &&
+        authenticatedMarker.publicationKey === action.publicationKey &&
+        authenticatedMarker.payloadDigest === action.payloadDigest &&
+        observation.remoteComment?.body.startsWith(action.body)
+      )
+
       if (
         !observation.remoteComment ||
         observation.remoteComment.actorUuid !== expectedActorUuid ||
-        observation.remoteComment.body !== action.transmittedBody ||
+        (!exactCurrentBody && !acceptedRotatedMarker) ||
         observation.reason
       ) {
         throw new Error("Publication preflight adopted comment actor or body mismatch")
       }
     } else if (
       observation.remoteComment ||
+      observation.authenticatedMarker ||
       (observation.state === "ambiguous" && !observation.reason)
     ) {
       throw new Error("Publication preflight observation evidence mismatch")

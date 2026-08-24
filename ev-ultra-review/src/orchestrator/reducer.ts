@@ -174,6 +174,13 @@ export const reduceEvent = (state: ReviewState, event: RunEvent): ReviewState =>
 
       next.publication.status = "approved"
       break
+    case "publication_policy_authorized":
+      if (next.publication.status !== "prepared") {
+        throw new InvalidTransition("Automated publication requires a prepared intent")
+      }
+
+      next.publication.status = "approved"
+      break
     case "publication_preflight_requested":
       if (
         !["approved", "partial", "preflight_validated", "execution_requested"].includes(

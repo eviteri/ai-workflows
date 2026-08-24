@@ -19,6 +19,7 @@ const rawSnapshotSchema = z
     state: z.string(),
     authorUuid: z.string(),
     baseSha: z.string(),
+    baseRef: z.string().optional(),
     headSha: z.string(),
     diff: z.string(),
     diffstat: z.array(
@@ -115,6 +116,7 @@ export const normalizeBitbucketPrSnapshot = (input: unknown): NormalizedBitbucke
     state: raw.state.trim().toUpperCase(),
     authorUuid: normalizeUuid(raw.authorUuid),
     baseSha: raw.baseSha.trim().toLowerCase(),
+    ...(raw.baseRef ? { baseRef: raw.baseRef.trim() } : {}),
     headSha: raw.headSha.trim().toLowerCase(),
     diff: normalizeNewlines(raw.diff),
     diffstat: raw.diffstat

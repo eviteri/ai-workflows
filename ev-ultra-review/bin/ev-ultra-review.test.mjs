@@ -117,7 +117,7 @@ describe("ev-ultra-review CLI", () => {
     expect(prepared.stdout).toContain("Analysis packet prepared")
   }, 30_000)
 
-  it("prepares host artifacts and completes a read-only Bitbucket PR review", async () => {
+  it("completes a Bitbucket PR review and guarded automated publication", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-pr-smoke-"))
     const cli = path.resolve("bin/ev-ultra-review.mjs")
     const run = (args) =>
@@ -160,6 +160,7 @@ describe("ev-ultra-review CLI", () => {
         state: "OPEN",
         authorUuid: "author",
         baseSha,
+        baseRef: "refs/heads/main",
         headSha,
         diff,
         diffstat: [{ path: "app.ts", status: "modified", linesAdded: 1, linesRemoved: 1 }],
@@ -208,6 +209,47 @@ describe("ev-ultra-review CLI", () => {
       "--captured-at",
       "2026-08-23T12:00:00.000Z"
     ]
+    const policyRoot = await mkdtemp(path.join(os.tmpdir(), "ev-automation-policy-"))
+    const policyFile = path.join(policyRoot, "policy.json")
+
+    await writeFile(
+      path.join(root, "automation-policy.raw.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "automation_policy",
+        allowedDestinations: [{ workspace: "example", repository: "service" }],
+        allowedActions: [
+          "bitbucket.pr.comment.inline.issue",
+          "bitbucket.pr.comment.reply.correction"
+        ],
+        publicationLeaseProviderId: "qualified-external-lease",
+        identityBrokerCapabilityName: "credential-broker",
+        bitbucketCredentialHandleId: "existing-bitbucket-skill",
+        markerKeyHandleId: "local-marker-key",
+        expectedActorUuid: "review-actor",
+        markerKeyId: "ev-key-1",
+        acceptedMarkerKeyIds: ["ev-key-1", "ev-key-prior"],
+        retiredMarkerKeyIds: ["ev-key-retired"],
+        protectedBaseRefs: ["refs/heads/main"],
+        trustArtifactId: "operator-automation-policy"
+      })
+    )
+    const preparedPolicy = await run([
+      "prepare-automation-policy",
+      "--input",
+      "automation-policy.raw.json",
+      "--output",
+      policyFile
+    ])
+    const policyDigest = preparedPolicy.stdout.match(/Pinned digest: (.+)/)?.[1]
+    const automationFlags = [
+      "--automation-policy",
+      policyFile,
+      "--automation-policy-digest",
+      policyDigest
+    ]
+
+    expect(policyDigest).toBeTruthy()
 
     await run([
       "prepare-host-artifact",
@@ -237,7 +279,10 @@ describe("ev-ultra-review CLI", () => {
       "bitbucket.artifact.json",
       "--jira-artifact",
       "jira.artifact.json",
-      "--prepare"
+      "--prepare",
+      "--publish-mode",
+      "automated",
+      ...automationFlags
     ])
     const runId = prepared.stdout.match(/Run ID: (.+)/)?.[1]
 
@@ -410,40 +455,17 @@ describe("ev-ultra-review CLI", () => {
         markerKeyId: "ev-key-1",
         bitbucketCredentialHandleId: "existing-bitbucket-skill",
         markerKeyHandleId: "local-marker-key",
-        trustSource: "interactive_credential_broker",
-        provenanceArtifactId: "interactive-user-session"
+        trustSource: "automation_policy_broker",
+        provenanceArtifactId: "automation-credential-broker-proof"
       })
     )
-    await writeFile(
-      path.join(root, "publication-trust.raw.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        kind: "publication_trust_policy",
-        harness: "copilot",
-        capabilityName: "credential-broker",
-        expectedActorUuid: "review-actor",
-        markerKeyId: "ev-key-1",
-        bitbucketCredentialHandleId: "existing-bitbucket-skill",
-        markerKeyHandleId: "local-marker-key",
-        trustArtifactId: "operator-publication-policy",
-        approvalAuthorityId: "interactive-user-session"
-      })
-    )
-    await run([
-      "prepare-publication-trust-policy",
-      "--input",
-      "publication-trust.raw.json",
-      "--output",
-      "publication-trust.json"
-    ])
     await run([
       "prepare-publication-identity",
       "--input",
       "publication-identity.raw.json",
       "--output",
       "publication-identity.json",
-      "--trust-policy",
-      "publication-trust.json",
+      ...automationFlags,
       "--harness",
       "copilot",
       "--capability-name",
@@ -453,7 +475,9 @@ describe("ev-ultra-review CLI", () => {
       "--captured-at",
       "2026-08-23T12:03:00.000Z"
     ])
-    const publicationPreview = await run([
+    await writeFile(path.join(root, "marker.key"), Buffer.alloc(32, 7))
+    await chmod(path.join(root, "marker.key"), 0o600)
+    const automatedPublication = await run([
       "publish",
       runId,
       "--prepare",
@@ -461,24 +485,14 @@ describe("ev-ultra-review CLI", () => {
       "bitbucket.artifact.json",
       "--identity-artifact",
       "publication-identity.json",
-      "--trust-policy",
-      "publication-trust.json"
-    ])
-    const intentDigest = publicationPreview.stdout.match(/Intent digest: (.+)/)?.[1]
-
-    expect(intentDigest).toBeTruthy()
-    await writeFile(path.join(root, "marker.key"), Buffer.alloc(32, 7))
-    await chmod(path.join(root, "marker.key"), 0o600)
-    await run([
-      "approve-publication",
-      runId,
-      "--intent-digest",
-      intentDigest,
+      "--publish-mode",
+      "automated",
+      ...automationFlags,
       "--marker-key-file",
-      "marker.key",
-      "--user-provenance",
-      "interactive-user-session"
+      "marker.key"
     ])
+
+    expect(automatedPublication.stdout).toContain("Automated publication authorized")
     const preflightPacket = JSON.parse(
       await readFile(path.join(runDirectory, "publication-preflight-packet.json"), "utf8")
     )
@@ -534,7 +548,8 @@ describe("ev-ultra-review CLI", () => {
       "submit-publication",
       runId,
       "--artifact",
-      "publication-response.json"
+      "publication-response.json",
+      ...automationFlags
     ])
 
     expect(unlockedPublication.stdout).toContain("Publication partial")
@@ -595,7 +610,8 @@ describe("ev-ultra-review CLI", () => {
       "submit-publication",
       runId,
       "--artifact",
-      "publication-execution.json"
+      "publication-execution.json",
+      ...automationFlags
     ])
 
     expect(ambiguousPublication.stdout).toContain("Publication partial")
@@ -612,7 +628,13 @@ describe("ev-ultra-review CLI", () => {
       .split("\n").length
 
     await expect(
-      run(["submit-publication", runId, "--artifact", "publication-execution.json"])
+      run([
+        "submit-publication",
+        runId,
+        "--artifact",
+        "publication-execution.json",
+        ...automationFlags
+      ])
     ).rejects.toBeTruthy()
     const eventsAfterStalePublication = (
       await readFile(path.join(runDirectory, "events.jsonl"), "utf8")
@@ -676,7 +698,8 @@ describe("ev-ultra-review CLI", () => {
       "submit-publication",
       runId,
       "--artifact",
-      "publication-recovery.json"
+      "publication-recovery.json",
+      ...automationFlags
     ])
 
     expect(publication.stdout).toContain("Publication completed")
@@ -738,6 +761,31 @@ describe("ev-ultra-review CLI", () => {
     ])
 
     expect(revised.stdout).toContain("No verified findings")
+    const correction = await run([
+      "publish",
+      runId,
+      "--prepare",
+      "--bitbucket-artifact",
+      "bitbucket.artifact.json",
+      "--identity-artifact",
+      "publication-identity.json",
+      "--correction-finding-id",
+      candidate.id,
+      "--publish-mode",
+      "automated",
+      ...automationFlags,
+      "--marker-key-file",
+      "marker.key"
+    ])
+
+    expect(correction.stdout).toContain("Automated publication authorized")
+    const correctionPacket = JSON.parse(
+      await readFile(path.join(runDirectory, "publication-preflight-packet.json"), "utf8")
+    )
+
+    expect(correctionPacket.actions).toMatchObject([
+      { kind: "reply_create", parentCommentId: "1", correctionKind: "withdrawn" }
+    ])
     await writeFile(
       path.join(root, "jira-refreshed.raw.json"),
       JSON.stringify({
@@ -812,7 +860,8 @@ describe("ev-ultra-review CLI", () => {
     expect(eventTypes).toContain("lease_acquired")
     expect(eventTypes).toContain("lease_expired")
     expect(eventTypes).toContain("publication_prepared")
-    expect(eventTypes).toContain("publication_approved")
+    expect(eventTypes).toContain("automation_policy_loaded")
+    expect(eventTypes).toContain("publication_policy_authorized")
     expect(eventTypes).toContain("publication_action_unknown")
     expect(eventTypes).toContain("publication_partial")
     expect(eventTypes).toContain("publication_action_adopted")

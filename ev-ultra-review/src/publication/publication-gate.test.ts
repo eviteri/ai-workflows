@@ -3,6 +3,7 @@ import { canonicalDigest } from "../security/canonical-digest.js"
 import {
   PublicationGate,
   createInteractiveApproval,
+  prepareCorrectionIntent,
   prepareIntent,
   type PublicationIdentity
 } from "./publication-gate.js"
@@ -59,5 +60,34 @@ describe("publication authority", () => {
         identity
       )
     ).toThrow(/Partial/)
+  })
+
+  it("creates an explicit reply that preserves superseded finding provenance", () => {
+    const intent = prepareCorrectionIntent({
+      destination: { workspace: "w", repository: "r", pullRequestId: 1 },
+      headSha: "b".repeat(40),
+      titleDigest: "t".repeat(64),
+      reviewRevision: 2,
+      identity,
+      prior: {
+        findingId: "finding-1",
+        publicationKey: "p".repeat(64),
+        payloadDigest: "d".repeat(64),
+        remoteCommentId: "42"
+      },
+      correctionKind: "withdrawn",
+      explanation: "Fresh counterevidence shows the reported path is guarded.",
+      evidenceDigests: ["e".repeat(64)]
+    })
+
+    expect(intent.actions).toMatchObject([
+      {
+        kind: "reply_create",
+        parentCommentId: "42",
+        supersedesPublicationKey: "p".repeat(64),
+        correctionKind: "withdrawn"
+      }
+    ])
+    expect(intent.actions[0]?.body).toContain("This finding is withdrawn")
   })
 })

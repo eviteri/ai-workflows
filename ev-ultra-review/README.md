@@ -27,7 +27,7 @@ npm run build
 
 ## Configuration
 
-Non-secret configuration may be placed in `.ev-ultra-review/config.json`. Unknown keys are rejected. See `config/workflow-policy.json`, `config/finding-policy.json`, and `config/automation-policy.example.json` for the versioned defaults and automation-policy shape. The automation-policy file is currently a contract/example only; automated publication is not wired into the CLI.
+Non-secret configuration may be placed in `.ev-ultra-review/config.json`. Unknown keys are rejected. See `config/workflow-policy.json`, `config/finding-policy.json`, and `config/automation-policy.example.json` for the versioned defaults and automation-policy shape. Automated authority uses only a separately pinned owner-only policy outside the reviewed worktree; repository configuration cannot grant it.
 
 EV does not request or store Jira/Bitbucket credentials. Its personal agents reuse the Jira and Bitbucket skills or tools already authenticated in Copilot or OpenCode and pass normalized, source-attributed artifacts into the deterministic workflow. Raw credential and marker-key values must never enter model inputs, events, artifacts, logs, or reports.
 
@@ -65,7 +65,7 @@ Version 0.5 implements local sources plus read-only Bitbucket PR ingestion throu
 
 ## Current implementation status
 
-The package is suitable for local and read-only PR dogfooding plus guarded interactive-publication integration. M1 is complete; substantial M2/M3 contracts and cross-harness packaging are implemented, but live production-harness qualification has not established M2. M4 is partial and M5 is unavailable. Criterion-by-criterion tracking is in [SPEC.md section 25.1](SPEC.md#251-current-implementation-status).
+The package is suitable for local and read-only PR dogfooding plus guarded interactive and automated-publication integration. M1 is complete; substantial M2/M3 contracts and cross-harness packaging are implemented, but live production-harness qualification has not established M2. M4 and M5 are partial. Criterion-by-criterion tracking is in [SPEC.md section 25.1](SPEC.md#251-current-implementation-status).
 
 Implemented and locally validated:
 
@@ -81,7 +81,7 @@ Implemented and locally validated:
 Partial or unavailable:
 
 - a production-qualified sandbox executor is not bundled; selected checks are blocked unless the embedding harness supplies one;
-- automated publication and `--automation-policy` review flows are not implemented;
+- automated policy authority is operational, but production provider/live-harness qualification and the complete GA threshold suite remain outstanding;
 - interactive publication requires an existing Bitbucket write capability and a qualified shared lease provider; this repository does not own or configure either service; and
 - live Copilot/OpenCode model and cross-language behavioral qualification plus the complete GA fault/threshold suite remain outstanding.
 
@@ -200,6 +200,45 @@ node bin/ev-ultra-review.mjs submit-publication <run-id> \
 ```
 
 EV validates and durably records the lease and complete scan before it creates `publication-execution-packet.json`. That write-capable packet contains exactly one action and binds the preflight packet/response, lease attestation, action index, epoch, and fencing token. Pass it unchanged to the capability, prepare its `publication_execution_response`, and submit again. A successful action causes a fresh fenced preflight before the next action. An ambiguous scan or `unknown` write result emits a rotated `recovery_scan_only` preflight, which can adopt an exact authenticated actor/body match but can never authorize creation. Stale packets and responses are rejected before a ledger append. Actual availability depends on the installed host capability and qualified shared lease provider; missing capabilities block without a write.
+
+## Automated publication
+
+Create an owner-only policy outside the reviewed worktree from [the example](config/automation-policy.example.json). Preserve the printed digest in operator/CI configuration separately from the policy file:
+
+```bash
+node bin/ev-ultra-review.mjs prepare-automation-policy \
+  --input ./automation-policy.raw.json \
+  --output /trusted/ev-review-automation.json
+```
+
+Start the prepared PR review with the policy and separate pin. EV resolves and validates the policy before reading Bitbucket/Jira host artifacts and records `automation_policy_loaded` during bootstrap:
+
+```bash
+node bin/ev-ultra-review.mjs review \
+  --bitbucket-pr workspace/repository#123 \
+  --bitbucket-artifact /tmp/bitbucket-artifact.json \
+  --jira-artifact /tmp/PROJ-123-artifact.json \
+  --prepare \
+  --publish-mode automated \
+  --automation-policy /trusted/ev-review-automation.json \
+  --automation-policy-digest <separately-pinned-digest>
+```
+
+After analysis and verification finalize, prepare the automation-broker identity using the same policy and pin. `publish --publish-mode automated` revalidates destination, protected base ref, action class, active marker key, identity, lease provider, expiry, path, and digest; it records `publication_policy_authorized` and emits the read-only preflight without a user prompt:
+
+```bash
+node bin/ev-ultra-review.mjs publish <run-id> --prepare \
+  --bitbucket-artifact /tmp/fresh-bitbucket-artifact.json \
+  --identity-artifact /tmp/automation-identity.json \
+  --publish-mode automated \
+  --automation-policy /trusted/ev-review-automation.json \
+  --automation-policy-digest <separately-pinned-digest> \
+  --marker-key-file /secure/path/ev-marker.key
+```
+
+Every `submit-publication` and publication `resume` repeats the policy path/digest validation. Corrective withdrawal replies use `publish ... --correction-finding-id <id>` after challenge revalidation; EV resolves the original remote thread from ledger truth. Policies separately allow reply corrections and list accepted versus retired marker-key IDs. External writes still require the existing Bitbucket capability and a provider that passes `runPublicationLeaseProviderConformance`.
+
+The current policy loader supports only an explicit operator-managed path; protected-base-revision policy resolution is not implemented. Corrective replies currently cover findings withdrawn by challenge revalidation, not findings that remain valid with edited content. Production GA also requires live qualification of the actual harness, Bitbucket capability, shared lease provider, fault environment, and operational ownership.
 
 ## Run artifacts
 

@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "kind": "automation_policy",
   "allowedDestinations": [{ "workspace": "example", "repository": "service" }],
   "allowedActions": [
     "bitbucket.pr.comment.inline.issue",
@@ -7,8 +8,14 @@
     "bitbucket.pr.comment.reply.correction"
   ],
   "publicationLeaseProviderId": "qualified-external-lease",
+  "identityBrokerCapabilityName": "existing-credential-broker",
+  "bitbucketCredentialHandleId": "existing-bitbucket-capability-handle",
+  "markerKeyHandleId": "local-marker-key-handle",
   "expectedActorUuid": "{bitbucket-account-uuid}",
   "markerKeyId": "ev-review-bot-2026-q3",
+  "acceptedMarkerKeyIds": ["ev-review-bot-2026-q3", "ev-review-bot-2026-q2"],
+  "retiredMarkerKeyIds": ["ev-review-bot-2026-q1"],
   "protectedBaseRefs": ["refs/heads/main"],
+  "trustArtifactId": "operator-automation-policy-v1",
   "expiresAt": "2026-12-31T23:59:59Z"
 }

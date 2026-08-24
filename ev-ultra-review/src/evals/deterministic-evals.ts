@@ -21,8 +21,10 @@ import { assessComparisonCheck } from "../checks/comparison-check.js"
 import {
   PublicationGate,
   createInteractiveApproval,
+  prepareCorrectionIntent,
   prepareIntent
 } from "../publication/publication-gate.js"
+import { assertAutomationIntent } from "../publication/automation-policy.js"
 import {
   createLeaseBoundExecutionPacket,
   createPublicationExecutionPacket,
@@ -584,6 +586,72 @@ const scenarioDefinitions: Array<{
       const { responseDigest: _responseDigest, ...base } = preflightResponse
 
       expectThrows(() => createPublicationPreflightResponse({ ...base, actionObservations: [] }))
+    }
+  },
+  {
+    scenarioId: "automation-policy-action-mismatch-rejected",
+    category: "publication",
+    run: () => {
+      expectThrows(() =>
+        assertAutomationIntent(
+          {
+            schemaVersion: 1,
+            kind: "automation_policy",
+            allowedDestinations: [{ workspace: "eval", repository: "repository" }],
+            allowedActions: ["bitbucket.pr.comment.inline.issue"],
+            publicationLeaseProviderId: "qualified-lease",
+            identityBrokerCapabilityName: "broker",
+            bitbucketCredentialHandleId: "bitbucket-handle",
+            markerKeyHandleId: "marker-handle",
+            expectedActorUuid: "actor",
+            markerKeyId: "active-key",
+            acceptedMarkerKeyIds: ["active-key"],
+            retiredMarkerKeyIds: [],
+            protectedBaseRefs: ["refs/heads/main"],
+            trustArtifactId: "operator-policy",
+            source: "explicit_cli_path",
+            canonicalPathDigest: "c".repeat(64),
+            policyDigest: "p".repeat(64)
+          },
+          {
+            destination: { workspace: "eval", repository: "repository" },
+            actions: [{ kind: "top_level_clean_create" }]
+          },
+          "refs/heads/main",
+          "qualified-lease"
+        )
+      )
+    }
+  },
+  {
+    scenarioId: "publication-correction-binds-prior-thread",
+    category: "publication",
+    run: () => {
+      const { identity } = publicationFixture()
+      const correction = prepareCorrectionIntent({
+        destination: { workspace: "eval", repository: "repository", pullRequestId: 1 },
+        headSha: "b".repeat(40),
+        titleDigest: "t".repeat(64),
+        reviewRevision: 2,
+        identity,
+        prior: {
+          findingId: "finding-1",
+          publicationKey: "k".repeat(64),
+          payloadDigest: "d".repeat(64),
+          remoteCommentId: "42"
+        },
+        correctionKind: "withdrawn",
+        explanation: "Fresh counterevidence disproved the original finding.",
+        evidenceDigests: ["e".repeat(64)]
+      })
+
+      if (
+        correction.actions[0]?.kind !== "reply_create" ||
+        correction.actions[0].parentCommentId !== "42" ||
+        correction.actions[0].supersedesPublicationKey !== "k".repeat(64)
+      ) {
+        throw new Error("Correction intent lost prior-thread provenance")
+      }
     }
   },
   {

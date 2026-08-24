@@ -116,4 +116,26 @@ describe("workflow reducer", () => {
 
     expect(state.publication).toMatchObject({ status: "completed", completedActions: 1 })
   })
+
+  it("permits policy authorization only after publication preparation", () => {
+    let state = initialState("r")
+
+    state.bootstrap = "run_planned"
+    state.finalized = true
+    state.lastSequence = 10
+    state.lastEventDigest = "e10"
+    expect(() =>
+      reduceEvent(
+        state,
+        event(11, "e10", "publication_policy_authorized", "publication", ["policy"])
+      )
+    ).toThrow("prepared intent")
+    state = reduceEvent(state, event(11, "e10", "publication_prepared", "publication", ["intent"]))
+    state = reduceEvent(
+      state,
+      event(12, "e11", "publication_policy_authorized", "publication", ["policy"])
+    )
+
+    expect(state.publication.status).toBe("approved")
+  })
 })
