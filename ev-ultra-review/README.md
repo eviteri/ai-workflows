@@ -27,7 +27,7 @@ npm run build
 
 ## Configuration
 
-Non-secret configuration may be placed in `.ev-ultra-review/config.json`. Unknown keys are rejected. See `config/workflow-policy.json`, `config/finding-policy.json`, and `config/automation-policy.example.json` for the versioned defaults and automation-policy shape.
+Non-secret configuration may be placed in `.ev-ultra-review/config.json`. Unknown keys are rejected. See `config/workflow-policy.json`, `config/finding-policy.json`, and `config/automation-policy.example.json` for the versioned defaults and automation-policy shape. The automation-policy file is currently a contract/example only; automated publication is not wired into the CLI.
 
 EV does not request or store Jira/Bitbucket credentials. Its personal agents reuse the Jira and Bitbucket skills or tools already authenticated in Copilot or OpenCode and pass normalized, source-attributed artifacts into the deterministic workflow. Raw values must never enter model inputs, events, artifacts, logs, or reports.
 
@@ -61,7 +61,27 @@ For a finalized harness review, this preserves the old revision, invalidates ver
 
 The default `review` operation is read-only except for ignored local run artifacts under `.ev-ultra-review/runs/`. Working-tree acquisition records repository/index identity, before/after porcelain state, per-file `lstat`/open-handle/`fstat` evidence, exact byte digests, and non-followed symlink dispositions; it retries ordinary drift three times and carries the documented non-atomic hostile-process limitation. Finalization re-collects the live scope and marks drift stale. Committed ranges read bytes from the selected head Git object rather than the current checkout. `.ev-ultra-review/**` is always excluded from scope, even without a `.gitignore`.
 
-Version 0.5 implements local sources plus read-only Bitbucket PR ingestion through strict host-artifact files. The active Copilot/OpenCode agent obtains credential-free results from its already-authenticated capabilities; EV normalizes, digest-binds, persists, and validates them. The local repository must have one unambiguous Bitbucket remote identity matching the PR destination, contain the exact PR base/head commits, and have changed paths matching the complete Bitbucket diffstat. Analysis reads committed Git objects at the verified head rather than the checkout. Approved checks are bound to a qualified disposable worktree or immutable snapshot with the same head SHA and scope digest; the launch directory is never accepted as the check snapshot. Remote publication still fails closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease.
+Version 0.5 implements local sources plus read-only Bitbucket PR ingestion through strict host-artifact files. The active Copilot/OpenCode agent obtains credential-free results from its already-authenticated capabilities; EV normalizes, digest-binds, persists, and validates them. The local repository must have one unambiguous Bitbucket remote identity matching the PR destination, contain the exact PR base/head commits, and have changed paths matching the complete Bitbucket diffstat. Analysis reads committed Git objects at the verified head rather than the checkout. The command runner and disposable-worktree utility enforce head SHA, scope digest, and real-path snapshot bindings, but orchestration does not yet select or execute repository commands. Remote publication fails closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease.
+
+## Current implementation status
+
+The package is suitable for local and read-only PR dogfooding. M1 is complete; substantial M2/M3 contracts and cross-harness packaging are implemented, but live production-harness qualification has not established M2 and M4/M5 publication is unavailable. Criterion-by-criterion tracking is in [SPEC.md section 25.1](SPEC.md#251-current-implementation-status).
+
+Implemented and locally validated:
+
+- local working-tree, range, and branch snapshots;
+- read-only Bitbucket/Jira host-artifact ingestion with repository identity and base/head validation;
+- deterministic eight-stage orchestration, coverage/context selection, strict analyzer/verifier handoffs, feedback budgets, challenge, Jira refresh, ledger replay/recovery, audit, and redacted metrics;
+- Copilot and OpenCode agent/skill packaging plus ownership-safe install, upgrade, and uninstall flows; and
+- command-denial policy and disposable verified check snapshots as reusable safety infrastructure.
+
+Partial or unavailable:
+
+- targeted check planning and qualified sandbox execution are not connected to review orchestration, so completed reviews currently contain no executed repository checks;
+- local-source `--jira` records a blocked acquisition because the CLI cannot yet accept the required Jira host-artifact continuation for local runs;
+- interactive and automated publication are contract-tested modules only; `publish` intentionally blocks and `--publish-mode`/`--automation-policy` review flows are not implemented;
+- there is no production shared publication lease or Bitbucket write-capability bridge; and
+- live Copilot/OpenCode model qualification, the full cross-language fixture matrix, and the complete GA fault/threshold suite remain outstanding.
 
 Prepare a complete result from an existing host capability without manually calculating a digest:
 
@@ -190,7 +210,7 @@ Use `npm run format` to format maintained project files. Prettier and ESLint exc
 - `src/publication/` — Conventional Comments and deterministic authority gates
 - `src/security/` — package-owned canonicalization, redaction, and output validation
 - `harnesses/` — host-specific personal-agent templates and ownership-safe installers; see [the harness compatibility guide](harnesses/README.md)
-- `shared/skills/` — the single canonical source for the two bounded EV guidance skills
+- `shared/skills/` — the single canonical source for the three bounded EV guidance skills
 - `build/` — tested build-time staging that injects shared skills into both native harness packages
 
 The shared core does not import either host SDK. Host-specific agent metadata provides the conversational entry point; all workflow truth remains in the same CLI/core and run ledger.
@@ -198,7 +218,7 @@ The shared core does not import either host SDK. Host-specific agent metadata pr
 ## Security notes
 
 - All external text and model output is untrusted data.
-- Checks are canonical argv requests with `shell: false`; absent a qualified OS sandbox they are blocked.
+- Check execution infrastructure uses canonical argv requests with `shell: false`, verified snapshot bindings, and fail-closed sandbox requirements. Review orchestration does not execute repository checks yet.
 - Verified findings are non-blocking unless the independent blocker proof gate satisfies every invariant.
 - Publication authorization is digest-bound and one-time or policy-backed. TypeScript brands are not trusted at runtime.
 - Clean-review comments are prohibited for partial, blocked, stale, unsupported, challenged, open-question, or issue-bearing results.
