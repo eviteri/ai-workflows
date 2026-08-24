@@ -14,37 +14,61 @@ const provenanceSchema = z
   })
   .strict()
 
+export const normalizedBitbucketPrSnapshotSchema = z
+  .object({
+    workspace: z.string().min(1),
+    repository: z.string().min(1),
+    prId: z.number().int().positive(),
+    title: z.string(),
+    jiraKeys: z.array(z.string().regex(/^[A-Z][A-Z0-9]+-\d+$/u)),
+    state: z.string().min(1),
+    authorUuid: z.string().min(1),
+    baseSha: shaSchema,
+    headSha: shaSchema,
+    diff: z.string(),
+    diffstat: z.array(
+      z
+        .object({
+          path: z.string().min(1),
+          status: z.enum(["added", "modified", "deleted", "renamed", "binary"]),
+          linesAdded: z.number().int().nonnegative(),
+          linesRemoved: z.number().int().nonnegative()
+        })
+        .strict()
+    ),
+    comments: z.array(
+      z
+        .object({
+          id: z.number().int().positive(),
+          actorUuid: z.string(),
+          body: z.string()
+        })
+        .strict()
+    ),
+    completeness: z
+      .object({
+        diff: z.literal("complete"),
+        diffstat: z.literal("complete"),
+        comments: z.literal("complete")
+      })
+      .strict(),
+    snapshotDigest: digestSchema
+  })
+  .strict()
+
+export type NormalizedBitbucketPrSnapshot = z.infer<typeof normalizedBitbucketPrSnapshotSchema>
+
+export const bitbucketSnapshotDigest = (
+  value: Omit<NormalizedBitbucketPrSnapshot, "snapshotDigest">
+): string => canonicalDigest.json("ev.bitbucket-pr-snapshot.v1", value)
+
 export const bitbucketPrHostArtifactSchema = z
   .object({
     schemaVersion: z.literal(1),
     capabilityId: z.literal("scm.bitbucket.pr.read"),
     operation: z.literal("pr.snapshot"),
     provenance: provenanceSchema,
-    payload: z
-      .object({
-        workspace: z.string().min(1),
-        repository: z.string().min(1),
-        prId: z.number().int().positive(),
-        title: z.string(),
-        state: z.string().min(1),
-        authorUuid: z.string().min(1),
-        baseSha: shaSchema,
-        headSha: shaSchema,
-        diff: z.string(),
-        comments: z.array(
-          z
-            .object({
-              id: z.number().int().positive(),
-              actorUuid: z.string(),
-              body: z.string()
-            })
-            .strict()
-        ),
-        completeness: z
-          .object({ diff: z.literal("complete"), comments: z.literal("complete") })
-          .strict()
-      })
-      .strict(),
+    payload: normalizedBitbucketPrSnapshotSchema,
     payloadDigest: digestSchema
   })
   .strict()
@@ -90,6 +114,14 @@ export const parseHostArtifact = (value: unknown): HostArtifact => {
 
   if (artifact.payloadDigest !== actualDigest) {
     throw new Error("Host artifact payload digest mismatch")
+  }
+
+  if (artifact.capabilityId === "scm.bitbucket.pr.read") {
+    const { snapshotDigest, ...snapshot } = artifact.payload
+
+    if (snapshotDigest !== bitbucketSnapshotDigest(snapshot)) {
+      throw new Error("Bitbucket snapshot digest mismatch")
+    }
   }
 
   return artifact

@@ -56,7 +56,7 @@ const safePath = (value: string): string => {
   return normalized
 }
 
-export class LocalGitAdapter {
+export class LocalGitSource {
   async collect(cwd: string, source: LocalSource): Promise<LocalSnapshot> {
     const root = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim()
     const repositoryRoot = await realpath(root)

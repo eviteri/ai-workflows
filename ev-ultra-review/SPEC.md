@@ -229,9 +229,10 @@ ev-ultra-review/
 │   │   ├── host-artifact.ts
 │   │   ├── review-run.ts
 │   │   └── workflow.ts
-│   ├── adapters/
-│   │   ├── change-source.ts
-│   │   ├── local-git.ts
+│   ├── sources/
+│   │   └── local-git.ts
+│   ├── normalization/
+│   │   ├── bitbucket.ts
 │   │   └── jira.ts
 │   ├── context/
 │   │   ├── repository-profiler.ts
@@ -286,9 +287,11 @@ ev-ultra-review/
 │   ├── README.md
 │   ├── copilot/
 │   │   ├── install.mjs
+│   │   ├── uninstall.mjs
 │   │   └── agents/*.agent.md
 │   └── opencode/
 │       ├── install.mjs
+│       ├── uninstall.mjs
 │       ├── agents/*.md
 │       └── commands/ev-review.md
 └── README.md
@@ -308,7 +311,7 @@ The `shared/skills/` directory is the only committed canonical skill source. The
 
 ### 9.2 OpenCode installation and ownership
 
-`harnesses/opencode/install.mjs` loads compiled TypeScript installer logic. It resolves the target from explicit `--target` or `${XDG_CONFIG_HOME:-~/.config}/opencode`, then copies agents, canonical skills, and `commands/ev-review.md` from the generated `home/` package.
+`harnesses/opencode/install.mjs` loads compiled TypeScript installer logic. It resolves the target from explicit `--target` or `${XDG_CONFIG_HOME:-~/.config}/opencode`, then copies agents, canonical skills, and `commands/ev-review.md` from the generated `home/` package. `uninstall.mjs` delegates to the same compiled lifecycle implementation with uninstall mode selected.
 
 The ownership manifest records installer/package version plus every installed relative path and digest. Install/upgrade touches only EV-owned files, preserves unrelated global OpenCode content, and refuses a conflict or user-modified owned file without explicit force. Reinstall is idempotent. Uninstall removes only owned files whose current digest still matches; modified files are reported and preserved.
 
@@ -316,7 +319,7 @@ Installation tests use temporary OpenCode homes and exercise canonical skill byt
 
 ### 9.3 Copilot installation and ownership
 
-`harnesses/copilot/install.mjs` loads compiled TypeScript installer logic and resolves the target from explicit `--target` or `~/.copilot`. It copies Copilot-formatted agents and canonical skills from the generated `home/` package. It does not call the Copilot plugin manager.
+`harnesses/copilot/install.mjs` loads compiled TypeScript installer logic and resolves the target from explicit `--target` or `~/.copilot`. It copies Copilot-formatted agents and canonical skills from the generated `home/` package. `uninstall.mjs` delegates to the same compiled lifecycle implementation with uninstall mode selected. Neither shim calls the Copilot plugin manager.
 
 Copilot uses the same path/digest ownership, conflict, user-modification, upgrade, and uninstall protocol as OpenCode. Project-local `.github/agents` or skills are a separate future scope and are never an implicit side effect of personal installation.
 
@@ -1504,7 +1507,9 @@ The `head_vs_base_failure` proof route requires a `ComparisonCheckResult`. The c
 
 ### 16.2 Bitbucket
 
-- Record PR ID, repository, base SHA, head SHA, author, state, diffstat, and diff digest.
+- Normalize host-supplied PR snapshots deterministically before planning: canonical workspace/repository identity, integer PR/comment IDs, state and UUID representation, lowercase SHAs, LF diff/comment text, safe repository-relative diffstat paths, stable diffstat/comment ordering, title-derived Jira keys, completeness markers, and a snapshot digest.
+- Reject incomplete pagination, duplicate comment IDs or diffstat paths, unsafe paths, unsupported statuses, malformed SHAs, unknown fields, or snapshot/payload digest drift.
+- Record PR ID, repository, base SHA, head SHA, author, state, normalized diffstat, and diff/snapshot digests.
 - Parse and commit the PR-title Jira decision before model work. In automated mode the trusted policy bytes are already loaded/validated during bootstrap, but their destination/action authorization is evaluated only against the finalized intent after title/Jira validation.
 - Use new-side coordinates for additions/modifications. A deletion-only finding uses old-side evidence plus a stable file/hunk anchor and may publish only when Bitbucket validates a supported inline coordinate.
 - Re-fetch state, head SHA, raw title, and title/key digest before finalization and immediately before every external write.
@@ -1522,7 +1527,7 @@ The `head_vs_base_failure` proof route requires a `ComparisonCheckResult`. The c
 - Actions are canonically sorted by path, coordinate side/line/range, severity, stable finding fingerprint, and payload digest, and that order is bound into the intent. Each action follows `planned -> posting -> posted | adopted | unknown | blocked`. Immediately before dedup scan, POST, and durable local completion, the core asserts the publication lease/fencing token, replays gates, and rechecks policy expiry, destination, expected actor, head SHA, title/key digest, review revision, intent digest, coordinate, evidence, and output validation. Lease renewal loss or drift stops remaining actions and records a truthful partial/stale result plus remote IDs already created; it never continues on mixed revisions.
 - `publicationKey` is stable across fresh runs and excludes `runId` and prose wording: it hashes destination, PR ID, head SHA, action kind/placement, and stable finding fingerprint or clean/reply identity. The payload digest is bound and compared separately, so the same logical key with changed content blocks for explicit correction instead of creating a duplicate. Run ID remains audit metadata.
 - Public keys are not authentication. At publish time a trusted publication-secret provider resolves the approved `PublicationIdentity` and supplies its HMAC key handle; the core creates `SignedPublicationMarker` using HMAC-SHA-256 over the section-10.1 canonical destination/PR/head/revision/action/publicationKey/payload/identity tuple. The secret is never stored or exposed to a model or host artifact. Verification is constant-time, supports key rotation by `markerKeyId`, and also requires the Bitbucket comment author's account UUID to match `PublicationIdentity.expectedActorUuid`; an automation policy additionally constrains that identity.
-- Recovery paginates through all PR comments and verifies the signed marker exactly. Zero verified matches permits a POST; one match is adopted only when actor, destination/head/finding/placement/payload, and normalized visible body also match; multiple matches, invalid MAC, wrong actor, or same-key/different-body collisions block as spoof/tamper/inconsistency. Marker round-trip behavior is a Bitbucket adapter contract test, and the returned remote comment ID/raw-content digest are ledger artifacts.
+- Recovery paginates through all PR comments and verifies the signed marker exactly. Zero verified matches permits a POST; one match is adopted only when actor, destination/head/finding/placement/payload, and normalized visible body also match; multiple matches, invalid MAC, wrong actor, or same-key/different-body collisions block as spoof/tamper/inconsistency. Marker round-trip behavior is a Bitbucket publisher contract test, and the returned remote comment ID/raw-content digest are ledger artifacts.
 - A shared `PublicationLease` keyed by destination/PR/head is required before dedup scan or POST. The provider implements acquire, renew, `isHeld`, release, expiry, owner identity, and monotonically fenced ownership. It must be atomic across machines/processes through a conformance-tested external provider; a per-run file lock is insufficient. A CI concurrency group is accepted only when an attestation adapter proves the exact repository/key/job exclusivity and ownership interval. Automated preflight fails when serialization cannot be established. The lease is renewed before its safety margin and held through remote adoption/POST and durable completion recording.
 - Bitbucket exposes individual comment writes rather than an EV-controlled batch transaction, so the system promises duplicate suppression and reconciliation—not production exactly-once delivery. The core durably appends `publication_action_started`/`posting` before transmission. A timeout/connection loss after transmission records `unknown`; a process death leaving durable `posting` is converted to recovery-required `unknown` on replay. Before any retry the core reacquires/asserts the lease and paginates signed markers; it adopts exactly one actor/body/payload match or blocks, and never re-POSTs first. `publication_completed` requires every action on the unchanged intent to be `posted` or `adopted`; otherwise the result is `partial`, `stale`, or `failed` with action states and known remote IDs.
 

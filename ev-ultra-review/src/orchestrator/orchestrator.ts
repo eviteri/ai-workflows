@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
-import { LocalGitAdapter, type LocalSource } from "../adapters/local-git.js"
-import { decideJiraTitle } from "../adapters/jira.js"
+import { decideJiraTitle } from "../normalization/jira.js"
+import { LocalGitSource, type LocalSource } from "../sources/local-git.js"
 import { loadConfig } from "../config.js"
 import type { NewRunEvent } from "../domain/events.js"
 import { STAGES, type StageId } from "../domain/workflow.js"
@@ -21,7 +21,7 @@ export class ReviewService {
 
   constructor(
     readonly repositoryRoot: string,
-    private readonly git = new LocalGitAdapter()
+    private readonly git = new LocalGitSource()
   ) {
     this.store = new JsonlRunStore(repositoryRoot)
   }

@@ -1,5 +1,5 @@
 import type { CandidateFinding, CoverageUnit, Evidence } from "../domain/artifacts.js"
-import type { LocalSnapshot } from "../adapters/local-git.js"
+import type { LocalSnapshot } from "../sources/local-git.js"
 import { canonicalDigest } from "../security/canonical-digest.js"
 
 interface Rule {

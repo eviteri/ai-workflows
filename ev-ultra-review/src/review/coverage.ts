@@ -1,6 +1,6 @@
 import { canonicalDigest } from "../security/canonical-digest.js"
 import type { CoverageUnit } from "../domain/artifacts.js"
-import type { LocalSnapshot } from "../adapters/local-git.js"
+import type { LocalSnapshot } from "../sources/local-git.js"
 
 export const planCoverage = (
   snapshot: LocalSnapshot

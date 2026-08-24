@@ -93,8 +93,8 @@ The default destinations are:
 Use `--target <directory>` to test or install into a non-default harness home. Remove only unchanged EV-owned files with:
 
 ```bash
-node harnesses/copilot/install.mjs --uninstall
-node harnesses/opencode/install.mjs --uninstall
+node harnesses/copilot/uninstall.mjs
+node harnesses/opencode/uninstall.mjs
 ```
 
 Both installers keep a path/digest ownership manifest under the harness home, preserve unrelated files, refuse to overwrite modified or unowned files, and preserve user-modified files during uninstall. They do not install or replace Copilot/OpenCode and do not invoke a plugin manager.
@@ -124,7 +124,8 @@ Use `npm run format` to format maintained project files. Prettier and ESLint exc
 
 - `src/orchestrator/` — reducer, feedback budgets, and `ReviewService`
 - `src/persistence/` — inspectable JSONL run store and replay
-- `src/adapters/` — local Git collection and deterministic Jira ADF normalization
+- `src/sources/` — immutable local Git change collection
+- `src/normalization/` — deterministic Jira-key and ADF normalization
 - `src/domain/host-artifact.ts` — digest-bound normalized handoff from existing host capabilities
 - `src/context/` and `src/review/` — profile, exhaustive coverage, policy matrix, analysis, verification, and rendering
 - `src/publication/` — Conventional Comments and deterministic authority gates

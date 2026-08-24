@@ -29,6 +29,17 @@ OpenCode also receives `commands/ev-review.md`, a native convenience entry point
 
 Installers use a path/digest ownership manifest. Reinstall is idempotent; unrelated files are never touched; modified or unowned collisions fail unless explicitly forced; uninstall removes only unchanged EV-owned files.
 
+Use the explicit lifecycle shims after building:
+
+```bash
+node harnesses/copilot/install.mjs
+node harnesses/copilot/uninstall.mjs
+node harnesses/opencode/install.mjs
+node harnesses/opencode/uninstall.mjs
+```
+
+The uninstall shims delegate to the same compiled ownership implementation as install; deletion rules are not duplicated.
+
 The `ev-reviewer` agent may use Jira and Bitbucket capabilities already exposed by its host. It invokes the deterministic EV CLI for workflow transitions and ledger writes. Prompts and skills improve discovery and behavior, but they are not trusted as proof that a step ran.
 
 ## References

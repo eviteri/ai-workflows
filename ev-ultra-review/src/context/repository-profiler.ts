@@ -1,6 +1,6 @@
 import path from "node:path"
 import { canonicalDigest } from "../security/canonical-digest.js"
-import type { LocalSnapshot } from "../adapters/local-git.js"
+import type { LocalSnapshot } from "../sources/local-git.js"
 
 export interface Detection {
   detectorId: string

@@ -16,6 +16,7 @@
     "shared",
     "harnesses",
     "!harnesses/**/*.test.ts",
+    "!harnesses/**/*.test.mjs",
     ".env.example",
     "README.md",
     "LICENSE"
@@ -34,8 +35,8 @@
     "eval": "vitest run src/review/policies/index.test.ts",
     "qualify": "vitest run src/domain/workflow.test.ts",
     "pack": "npm run build && npm pack --dry-run --cache .ev-ultra-review/npm-cache",
-    "smoke:copilot": "npm run build && vitest run src/installers/copilot-installer.test.ts build/harness-packager.test.mjs",
-    "smoke:opencode": "npm run build && vitest run src/installers/opencode-installer.test.ts build/harness-packager.test.mjs",
+    "smoke:copilot": "npm run build && vitest run src/installers/copilot-installer.test.ts harnesses/copilot/uninstall.test.mjs build/harness-packager.test.mjs",
+    "smoke:opencode": "npm run build && vitest run src/installers/opencode-installer.test.ts harnesses/opencode/uninstall.test.mjs build/harness-packager.test.mjs",
     "validate": "npm run format:check && npm run typecheck && npm run lint && npm run test && npm run eval && npm run qualify && npm run build && npm run smoke:copilot && npm run smoke:opencode"
   },
   "devDependencies": {

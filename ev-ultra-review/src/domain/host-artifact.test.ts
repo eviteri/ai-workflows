@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { normalizeBitbucketPrSnapshot } from "../normalization/bitbucket.js"
 import { hostArtifactPayloadDigest, parseHostArtifact } from "./host-artifact.js"
 
 const bitbucketArtifact = () => {
@@ -12,7 +13,7 @@ const bitbucketArtifact = () => {
       invocationId: "invocation-1",
       capturedAt: "2026-08-23T12:00:00.000Z"
     },
-    payload: {
+    payload: normalizeBitbucketPrSnapshot({
       workspace: "example",
       repository: "service",
       prId: 42,
@@ -22,9 +23,10 @@ const bitbucketArtifact = () => {
       baseSha: "a".repeat(40),
       headSha: "b".repeat(40),
       diff: "diff --git a/file.ts b/file.ts",
+      diffstat: [{ path: "file.ts", status: "modified", linesAdded: 1, linesRemoved: 0 }],
       comments: [],
-      completeness: { diff: "complete" as const, comments: "complete" as const }
-    }
+      completeness: { diff: "complete", diffstat: "complete", comments: "complete" }
+    })
   }
 
   return { ...value, payloadDigest: hostArtifactPayloadDigest(value) }

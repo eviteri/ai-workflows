@@ -75,13 +75,7 @@ const semanticEntries = Object.fromEntries(
 )
 const sourceFiles = []
 
-for (const root of [
-  "src",
-  "harnesses/copilot/agents",
-  "harnesses/opencode/agents",
-  "harnesses/opencode/commands",
-  "shared"
-]) {
+for (const root of ["src", "harnesses/copilot", "harnesses/opencode", "shared"]) {
   for (const entry of await readdir(root, { recursive: true })) {
     if (/\.(?:json|md|mjs|ts)$/u.test(entry) && !entry.includes(".test.")) {
       sourceFiles.push(path.join(root, entry))
