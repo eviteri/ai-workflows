@@ -31,6 +31,13 @@ export interface ReviewState {
   finalized: boolean
   stale: boolean
   cancelled: boolean
+  publication: {
+    status: "none" | "prepared" | "approved" | "requested" | "completed" | "partial" | "failed"
+    completedActions: number
+    adoptedActions: number
+    unknownActions: number
+    blockedActions: number
+  }
   lastSequence: number
   lastEventDigest: string
 }
@@ -50,6 +57,13 @@ export const initialState = (runId: string): ReviewState => {
     finalized: false,
     stale: false,
     cancelled: false,
+    publication: {
+      status: "none",
+      completedActions: 0,
+      adoptedActions: 0,
+      unknownActions: 0,
+      blockedActions: 0
+    },
     lastSequence: 0,
     lastEventDigest: "GENESIS"
   }

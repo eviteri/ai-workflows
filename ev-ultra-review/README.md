@@ -9,7 +9,7 @@ EV Ultra Review is an evidence-first, framework-agnostic code-review orchestrato
 - Git for local sources
 - An existing GitHub Copilot CLI or OpenCode installation for conversational use
 - Existing authenticated Jira/Bitbucket skills or tools in that host for remote review
-- A qualified cross-machine lease provider for automated publication
+- A qualified cross-machine lease provider for publication
 
 The package never installs dependencies in a reviewed repository and never executes command text sourced from a PR, Jira issue, source comment, or model response.
 
@@ -29,7 +29,7 @@ npm run build
 
 Non-secret configuration may be placed in `.ev-ultra-review/config.json`. Unknown keys are rejected. See `config/workflow-policy.json`, `config/finding-policy.json`, and `config/automation-policy.example.json` for the versioned defaults and automation-policy shape. The automation-policy file is currently a contract/example only; automated publication is not wired into the CLI.
 
-EV does not request or store Jira/Bitbucket credentials. Its personal agents reuse the Jira and Bitbucket skills or tools already authenticated in Copilot or OpenCode and pass normalized, source-attributed artifacts into the deterministic workflow. Raw values must never enter model inputs, events, artifacts, logs, or reports.
+EV does not request or store Jira/Bitbucket credentials. Its personal agents reuse the Jira and Bitbucket skills or tools already authenticated in Copilot or OpenCode and pass normalized, source-attributed artifacts into the deterministic workflow. Raw credential and marker-key values must never enter model inputs, events, artifacts, logs, or reports.
 
 ## Run
 
@@ -61,11 +61,11 @@ For a finalized harness review, this preserves the old revision, invalidates ver
 
 The default `review` operation is read-only except for ignored local run artifacts under `.ev-ultra-review/runs/`. Working-tree acquisition records repository/index identity, before/after porcelain state, per-file `lstat`/open-handle/`fstat` evidence, exact byte digests, and non-followed symlink dispositions; it retries ordinary drift three times and carries the documented non-atomic hostile-process limitation. Finalization re-collects the live scope and marks drift stale. Committed ranges read bytes from the selected head Git object rather than the current checkout. `.ev-ultra-review/**` is always excluded from scope, even without a `.gitignore`.
 
-Version 0.5 implements local sources plus read-only Bitbucket PR ingestion through strict host-artifact files. The active Copilot/OpenCode agent obtains credential-free results from its already-authenticated capabilities; EV normalizes, digest-binds, persists, and validates them. The local repository must have one unambiguous Bitbucket remote identity matching the PR destination, contain the exact PR base/head commits, and have changed paths matching the complete Bitbucket diffstat. Analysis reads committed Git objects at the verified head rather than the checkout. The check planner selects supported repository checks, records omitted checks, and routes execution through a disposable verified snapshot and a qualified sandbox; without a supplied qualified runtime, selected checks are truthfully blocked. Remote publication fails closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease.
+Version 0.5 implements local sources plus read-only Bitbucket PR ingestion through strict host-artifact files. The active Copilot/OpenCode agent obtains credential-free results from its already-authenticated capabilities; EV normalizes, digest-binds, persists, and validates them. The local repository must have one unambiguous Bitbucket remote identity matching the PR destination, contain the exact PR base/head commits, and have changed paths matching the complete Bitbucket diffstat. Analysis reads committed Git objects at the verified head rather than the checkout. The check planner selects supported repository checks, records omitted checks, and routes execution through a disposable verified snapshot and a qualified sandbox; without a supplied qualified runtime, selected checks are truthfully blocked. Interactive publication is available through an exact, signed, credential-free harness handoff and fails closed unless the host capability supplies fresh state, a shared-lease attestation, and complete action results.
 
 ## Current implementation status
 
-The package is suitable for local and read-only PR dogfooding. M1 is complete; substantial M2/M3 contracts and cross-harness packaging are implemented, but live production-harness qualification has not established M2 and M4/M5 publication is unavailable. Criterion-by-criterion tracking is in [SPEC.md section 25.1](SPEC.md#251-current-implementation-status).
+The package is suitable for local and read-only PR dogfooding plus guarded interactive-publication integration. M1 is complete; substantial M2/M3 contracts and cross-harness packaging are implemented, but live production-harness qualification has not established M2. M4 is partial and M5 is unavailable. Criterion-by-criterion tracking is in [SPEC.md section 25.1](SPEC.md#251-current-implementation-status).
 
 Implemented and locally validated:
 
@@ -74,14 +74,15 @@ Implemented and locally validated:
 - deterministic eight-stage orchestration, coverage/context selection, strict analyzer/verifier handoffs, feedback budgets, challenge, Jira refresh, ledger replay/recovery, audit, and redacted metrics;
 - Copilot and OpenCode agent/skill packaging plus ownership-safe install, upgrade, and uninstall flows;
 - local Jira continuation through explicit Jira keys and matching host artifacts;
-- targeted repository-check planning, exact canonical argv policy, disposable verified snapshots, and qualified-runtime execution; and
-- stage-worker lease epochs and fencing tokens that reject superseded responses without appending them.
+- targeted repository-check planning, exact canonical argv policy, disposable verified snapshots, and qualified-runtime execution;
+- stage-worker lease epochs and fencing tokens that reject superseded responses without appending them;
+- interactive publication intent, digest approval, HMAC-signed exact execution packets, durable action states, and scan-only ambiguous-response recovery.
 
 Partial or unavailable:
 
 - a production-qualified sandbox executor is not bundled; selected checks are blocked unless the embedding harness supplies one;
-- interactive and automated publication are contract-tested modules only; `publish` intentionally blocks and `--publish-mode`/`--automation-policy` review flows are not implemented;
-- there is no production shared publication lease or Bitbucket write-capability bridge; and
+- automated publication and `--automation-policy` review flows are not implemented;
+- interactive publication requires an existing Bitbucket write capability and a qualified shared lease provider; this repository does not own or configure either service; and
 - live Copilot/OpenCode model and cross-language behavioral qualification plus the complete GA fault/threshold suite remain outstanding.
 
 Prepare a complete result from an existing host capability without manually calculating a digest:
@@ -145,6 +146,50 @@ node bin/ev-ultra-review.mjs refresh-jira <run-id> \
 ```
 
 The refresh records old/new issue and criterion digests, increments the global review revision, invalidates all Jira-dependent stages, and writes a new `analysis-packet.json`. It never accepts operator notes as a substitute for corrected Jira ADF.
+
+## Interactive publication
+
+Publication is a distinct user-authorized operation for a finalized Bitbucket PR review. First obtain and prepare a new complete Bitbucket PR snapshot. Obtain a credential-broker result from the active harness containing only the expected Bitbucket actor UUID, marker-key ID, opaque credential/key handle IDs, trust source, and provenance ID. It must not contain credentials or key material. Prepare it with:
+
+```bash
+node bin/ev-ultra-review.mjs prepare-publication-identity \
+  --input /tmp/publication-identity-result.json \
+  --output /tmp/publication-identity.json \
+  --harness copilot \
+  --capability-name existing-credential-broker \
+  --invocation-id identity-123
+```
+
+Prepare and inspect the exact publication preview:
+
+```bash
+node bin/ev-ultra-review.mjs publish <run-id> \
+  --prepare \
+  --bitbucket-artifact /tmp/fresh-bitbucket-artifact.json \
+  --identity-artifact /tmp/publication-identity.json
+```
+
+After the user explicitly approves the printed intent digest, create the execution packet. The marker-key file must be a regular, non-symlink, current-user-owned file with no group/other permissions and at least 32 bytes. Its contents are read only for local HMAC generation and never persisted.
+
+```bash
+node bin/ev-ultra-review.mjs approve-publication <run-id> \
+  --intent-digest <approved-digest> \
+  --marker-key-file /secure/path/ev-marker.key \
+  --user-provenance <interactive-session-artifact-id>
+```
+
+Pass the emitted `publication-execution-packet.json` unchanged to the existing Bitbucket comment capability. That capability must acquire a shared cross-machine lease, re-fetch the head/title, scan every comment page, and execute only the exact packet action. Save its credential-free response, then run:
+
+```bash
+node bin/ev-ultra-review.mjs prepare-publication-response \
+  --input /tmp/publication-response.raw.json \
+  --output /tmp/publication-response.json
+
+node bin/ev-ultra-review.mjs submit-publication <run-id> \
+  --artifact /tmp/publication-response.json
+```
+
+EV validates the packet epoch/token, response digest, fresh head/title, complete action ordering, exact actor/body, and lease interval before committing results. An ambiguous `unknown` result emits a rotated `recovery_scan_only` packet. The capability must scan for the authenticated marker and cannot create a comment from that recovery packet. Actual availability depends on the installed host capability and lease provider; missing capabilities block without a write.
 
 ## Run artifacts
 
@@ -220,7 +265,7 @@ Use `npm run format` to format maintained project files. Prettier and ESLint exc
 - `src/normalization/` — deterministic Jira-key and ADF normalization
 - `src/domain/host-artifact.ts` — digest-bound normalized handoff from existing host capabilities
 - `src/context/` and `src/review/` — profile, bounded context selection, exhaustive coverage, versioned policy manifests/matrix, analysis, verification, and rendering
-- `src/publication/` — Conventional Comments and deterministic authority gates
+- `src/publication/` — Conventional Comments, deterministic authority gates, HMAC execution packets, strict capability responses, and recovery fencing
 - `src/security/` — package-owned canonicalization, redaction, and output validation
 - `harnesses/` — host-specific personal-agent templates and ownership-safe installers; see [the harness compatibility guide](harnesses/README.md)
 - `shared/skills/` — the single canonical source for the three bounded EV guidance skills

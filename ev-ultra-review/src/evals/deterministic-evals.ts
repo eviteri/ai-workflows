@@ -4,7 +4,7 @@ import path from "node:path"
 import { createJiraIssueHostArtifact, parseHostArtifact } from "../domain/host-artifact.js"
 import type { RunEvent, RunEventType } from "../domain/events.js"
 import { initialState } from "../domain/workflow.js"
-import { extractJiraKeys } from "../normalization/jira.js"
+import { decideJiraTitle, extractJiraKeys } from "../normalization/jira.js"
 import { FeedbackController } from "../orchestrator/feedback-controller.js"
 import { InvalidTransition, reduceEvent } from "../orchestrator/reducer.js"
 import { resolveDimensionPlan } from "../review/policies/index.js"
@@ -18,6 +18,20 @@ import {
 import { profileRepository } from "../context/repository-profiler.js"
 import { planRepositoryChecks } from "../checks/check-planner.js"
 import { assessComparisonCheck } from "../checks/comparison-check.js"
+import {
+  PublicationGate,
+  createInteractiveApproval,
+  prepareIntent
+} from "../publication/publication-gate.js"
+import {
+  createPublicationExecutionPacket,
+  createPublicationExecutionResponse,
+  createPublicationIdentityArtifact,
+  publicationIdentityFromArtifact,
+  renewPublicationExecutionPacket,
+  validatePublicationExecutionResponse
+} from "../publication/publication-handoff.js"
+import type { ReviewResult } from "../review/renderer.js"
 
 export interface EvalScenarioResult {
   scenarioId: string
@@ -30,6 +44,7 @@ export interface EvalScenarioResult {
     | "fixture_matrix"
     | "command_policy"
     | "comparison"
+    | "publication"
   status: "passed" | "failed"
   detail: string
   durationMs: number
@@ -128,6 +143,58 @@ const requirePolicyPacks = (filePath: string, expected: string[]): void => {
   if (!expected.every((pack) => packs.has(pack)) || plan.items.length === 0) {
     throw new Error(`Fixture ${filePath} omitted required policy packs: ${expected.join(",")}`)
   }
+}
+
+const publicationFixture = () => {
+  const review: ReviewResult = {
+    runId: "eval-run",
+    source: "Bitbucket PR eval/repository#1",
+    scopeDigest: "s".repeat(64),
+    baseSha: "a".repeat(40),
+    headSha: "b".repeat(40),
+    intent: "No Jira context supplied",
+    findings: [],
+    checks: [],
+    coverage: { total: 1, inspected: 1, excluded: 0, unsupported: 0, dimensions: 8 },
+    limitations: [],
+    reviewDigest: "d".repeat(64)
+  }
+  const identity = publicationIdentityFromArtifact(
+    createPublicationIdentityArtifact({
+      schemaVersion: 1,
+      kind: "publication_identity",
+      provenance: {
+        harness: "copilot",
+        capabilityName: "identity-broker",
+        invocationId: "identity-1",
+        capturedAt: "2026-08-23T00:00:00.000Z"
+      },
+      expectedActorUuid: "actor",
+      markerKeyId: "marker-key",
+      bitbucketCredentialHandleId: "bitbucket-handle",
+      markerKeyHandleId: "marker-handle",
+      trustSource: "interactive_credential_broker",
+      provenanceArtifactId: "identity-proof"
+    })
+  )
+  const intent = prepareIntent(
+    review,
+    { workspace: "eval", repository: "repository", pullRequestId: 1 },
+    decideJiraTitle("Eval title").titleDigest,
+    identity
+  )
+  const approval = createInteractiveApproval(intent, identity, 300_000, "eval-user")
+  const packet = createPublicationExecutionPacket({
+    runId: review.runId,
+    reviewRevision: 1,
+    harness: "copilot",
+    intent,
+    approval,
+    identity,
+    markerKey: Buffer.alloc(32, 7)
+  })
+
+  return { identity, intent, approval, packet }
 }
 
 const scenarioDefinitions: Array<{
@@ -359,6 +426,90 @@ const scenarioDefinitions: Array<{
 
       if (!isolated.differenceAttributableToPatch || drifted.comparable) {
         throw new Error("Contrastive check attribution accepted incomparable inputs")
+      }
+    }
+  },
+  {
+    scenarioId: "publication-approval-tamper-rejected",
+    category: "publication",
+    run: () => {
+      const { identity, intent, approval } = publicationFixture()
+
+      expectThrows(() =>
+        new PublicationGate().approve(intent, identity, {
+          ...approval,
+          payloadDigests: ["f".repeat(64)]
+        })
+      )
+    }
+  },
+  {
+    scenarioId: "publication-actor-body-spoof-rejected",
+    category: "publication",
+    run: () => {
+      const { identity, packet } = publicationFixture()
+      const action = packet.actions[0] as (typeof packet.actions)[number]
+      const response = createPublicationExecutionResponse({
+        schemaVersion: 1,
+        kind: "publication_execution_response",
+        runId: packet.runId,
+        reviewRevision: packet.reviewRevision,
+        packetDigest: packet.packetDigest,
+        attemptEpoch: packet.attemptEpoch,
+        fencingToken: packet.fencingToken,
+        provenance: {
+          harness: "copilot",
+          capabilityName: "bitbucket-comments",
+          invocationId: "publication-1",
+          capturedAt: "2026-08-23T00:01:00.000Z"
+        },
+        lease: {
+          key: `eval/repository#1@${packet.headSha}`,
+          ownerId: "owner",
+          fencingToken: "lease-1",
+          acquiredAt: "2026-08-23T00:00:00.000Z",
+          expiresAt: "2026-08-23T00:02:00.000Z",
+          heldThrough: "2026-08-23T00:01:01.000Z",
+          providerAttestationArtifactId: "lease-proof"
+        },
+        freshState: {
+          headSha: packet.headSha,
+          title: "Eval title",
+          titleDigest: packet.titleDigest,
+          comments: "complete"
+        },
+        actionResults: [
+          {
+            publicationKey: action.publicationKey,
+            state: "adopted",
+            remoteComment: {
+              id: "1",
+              actorUuid: "attacker",
+              body: action.transmittedBody
+            }
+          }
+        ]
+      })
+
+      expectThrows(() =>
+        validatePublicationExecutionResponse(packet, response, identity.expectedActorUuid)
+      )
+    }
+  },
+  {
+    scenarioId: "publication-recovery-is-scan-only-and-fenced",
+    category: "publication",
+    run: () => {
+      const { packet } = publicationFixture()
+      const recovery = renewPublicationExecutionPacket(packet)
+
+      if (
+        recovery.mode !== "recovery_scan_only" ||
+        recovery.attemptEpoch !== packet.attemptEpoch + 1 ||
+        recovery.fencingToken === packet.fencingToken ||
+        recovery.packetDigest === packet.packetDigest
+      ) {
+        throw new Error("Publication recovery did not rotate its fenced scan-only packet")
       }
     }
   }

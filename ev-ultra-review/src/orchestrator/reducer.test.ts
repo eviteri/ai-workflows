@@ -77,4 +77,31 @@ describe("workflow reducer", () => {
     next = reduceEvent(next, event(12, "e11", "downstream_invalidated", "refresh-jira", ["j"], 2))
     expect(STAGES.every((id) => next.stages[id].outcome === "pending")).toBe(true)
   })
+
+  it("enforces durable publication preparation, approval, request, and completion order", () => {
+    let state = initialState("r")
+
+    state.bootstrap = "run_planned"
+    state.finalized = true
+    state.lastSequence = 10
+    state.lastEventDigest = "e10"
+
+    expect(() =>
+      reduceEvent(state, event(11, "e10", "publication_approved", "publication", ["a"]))
+    ).toThrow("prepared intent")
+
+    state = reduceEvent(state, event(11, "e10", "publication_prepared", "publication", ["intent"]))
+    state = reduceEvent(
+      state,
+      event(12, "e11", "publication_approved", "publication", ["approval"])
+    )
+    state = reduceEvent(state, event(13, "e12", "publication_requested", "publication", ["packet"]))
+    state = reduceEvent(
+      state,
+      event(14, "e13", "publication_comment_completed", "publication", ["remote"])
+    )
+    state = reduceEvent(state, event(15, "e14", "publication_completed", "publication", ["result"]))
+
+    expect(state.publication).toMatchObject({ status: "completed", completedActions: 1 })
+  })
 })

@@ -107,6 +107,7 @@ export const reduceEvent = (state: ReviewState, event: RunEvent): ReviewState =>
     case "run_stale":
       next.stale = true
       next.finalized = false
+      next.publication.status = "failed"
       break
     case "run_cancelled":
       next.cancelled = true
@@ -118,6 +119,13 @@ export const reduceEvent = (state: ReviewState, event: RunEvent): ReviewState =>
 
       next.reviewRevision += 1
       next.finalized = false
+      next.publication = {
+        status: "none",
+        completedActions: 0,
+        adoptedActions: 0,
+        unknownActions: 0,
+        blockedActions: 0
+      }
       break
     case "jira_refreshed":
       if (!next.finalized && !STAGES.some((id) => next.stages[id].outcome === "blocked")) {
@@ -126,6 +134,13 @@ export const reduceEvent = (state: ReviewState, event: RunEvent): ReviewState =>
 
       next.reviewRevision += 1
       next.finalized = false
+      next.publication = {
+        status: "none",
+        completedActions: 0,
+        adoptedActions: 0,
+        unknownActions: 0,
+        blockedActions: 0
+      }
       break
     case "downstream_invalidated":
       if (next.finalized || next.reviewRevision <= 1) {
@@ -144,6 +159,76 @@ export const reduceEvent = (state: ReviewState, event: RunEvent): ReviewState =>
         throw new InvalidTransition("Downstream revalidation requires a finalized revision")
       }
 
+      break
+    case "publication_prepared":
+      if (!next.finalized || next.stale || next.cancelled) {
+        throw new InvalidTransition("Publication preparation requires a fresh finalized run")
+      }
+
+      next.publication.status = "prepared"
+      break
+    case "publication_approved":
+      if (next.publication.status !== "prepared") {
+        throw new InvalidTransition("Publication approval requires a prepared intent")
+      }
+
+      next.publication.status = "approved"
+      break
+    case "publication_requested":
+      if (!["approved", "partial"].includes(next.publication.status)) {
+        throw new InvalidTransition("Publication request requires approval or recovery")
+      }
+
+      next.publication.status = "requested"
+      break
+    case "publication_comment_completed":
+      if (next.publication.status !== "requested") {
+        throw new InvalidTransition("Completed publication action requires an active request")
+      }
+
+      next.publication.completedActions += 1
+      break
+    case "publication_action_adopted":
+      if (next.publication.status !== "requested") {
+        throw new InvalidTransition("Adopted publication action requires an active request")
+      }
+
+      next.publication.adoptedActions += 1
+      break
+    case "publication_action_unknown":
+      if (next.publication.status !== "requested") {
+        throw new InvalidTransition("Unknown publication action requires an active request")
+      }
+
+      next.publication.unknownActions += 1
+      break
+    case "publication_comment_blocked":
+      if (next.publication.status !== "requested") {
+        throw new InvalidTransition("Blocked publication action requires an active request")
+      }
+
+      next.publication.blockedActions += 1
+      break
+    case "publication_completed":
+      if (next.publication.status !== "requested") {
+        throw new InvalidTransition("Publication completion requires an active request")
+      }
+
+      next.publication.status = "completed"
+      break
+    case "publication_partial":
+      if (next.publication.status !== "requested") {
+        throw new InvalidTransition("Partial publication requires an active request")
+      }
+
+      next.publication.status = "partial"
+      break
+    case "publication_failed":
+      if (!["prepared", "approved", "requested", "partial"].includes(next.publication.status)) {
+        throw new InvalidTransition("Publication failure requires active publication work")
+      }
+
+      next.publication.status = "failed"
       break
     default:
       break

@@ -139,17 +139,36 @@ export const authoritativeMetrics = (events: RunEvent[]): MetricEvent[] => {
       metrics.push(metric("ev_review_stale_total", event, { reason: "scope_or_remote_drift" }))
     }
 
-    if (
-      [
-        "publication_comment_completed",
-        "publication_action_adopted",
-        "publication_action_unknown",
-        "publication_comment_blocked"
-      ].includes(event.type)
-    ) {
+    const publicationActionStatus: Partial<Record<RunEvent["type"], string>> = {
+      publication_action_started: "posting",
+      publication_comment_completed: "posted",
+      publication_action_adopted: "adopted",
+      publication_action_unknown: "unknown",
+      publication_comment_blocked: "blocked"
+    }
+    const actionStatus = publicationActionStatus[event.type]
+
+    if (actionStatus) {
       metrics.push(
         metric("ev_review_publication_action_total", event, {
-          status: event.type.replace("publication_", "")
+          status: actionStatus
+        })
+      )
+    }
+
+    if (
+      event.type === "publication_comment_blocked" ||
+      event.type === "publication_partial" ||
+      event.type === "publication_failed"
+    ) {
+      metrics.push(
+        metric("ev_review_publication_block_total", event, {
+          reason:
+            event.type === "publication_comment_blocked"
+              ? "action_blocked"
+              : event.type === "publication_partial"
+                ? "partial"
+                : "failed"
         })
       )
     }

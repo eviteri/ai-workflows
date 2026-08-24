@@ -1,6 +1,8 @@
 import { createHmac, randomBytes } from "node:crypto"
 import { canonicalDigest } from "../security/canonical-digest.js"
 import type { ReviewResult } from "../review/renderer.js"
+import { renderFindingComment, serializeComment } from "./conventional-comments.js"
+import { validateOutput } from "../security/redaction.js"
 
 export interface PublicationIdentity {
   expectedActorUuid: string
@@ -34,10 +36,16 @@ export interface PublicationIntent {
 
 export interface InteractiveApproval {
   authority: "human"
+  destinationDigest: string
+  headSha: string
+  titleDigest: string
+  reviewRevision: number
   intentDigest: string
+  payloadDigests: [string, ...string[]]
   publicationIdentityDigest: string
   nonce: string
   expiresAt: string
+  userProvenanceArtifactId: string
   approvalDigest: string
 }
 
@@ -69,7 +77,8 @@ export const prepareIntent = (
   result: ReviewResult,
   destination: PublicationIntent["destination"],
   titleDigest: string,
-  identity: PublicationIdentity
+  identity: PublicationIdentity,
+  reviewRevision = 1
 ): PublicationIntent => {
   if (result.limitations.some((item) => /blocked|unsupported|partial|stale/i.test(item))) {
     throw new Error("Partial or blocked review cannot be published")
@@ -77,7 +86,7 @@ export const prepareIntent = (
 
   const actions: PublicationAction[] = result.findings.length
     ? result.findings.map((finding) => {
-        const body = serializeFinding(finding)
+        const body = serializeComment(renderFindingComment(finding))
         const placement = { path: finding.location.path, line: finding.location.line }
         const publicationKey = canonicalDigest.json("ev.publication-key.v1", {
           destination,
@@ -111,12 +120,24 @@ export const prepareIntent = (
           )
         }
       ]
+  const sortedActions = actions.sort(
+    (left, right) =>
+      (left.path ?? "").localeCompare(right.path ?? "", "en") ||
+      (left.line ?? 0) - (right.line ?? 0) ||
+      left.publicationKey.localeCompare(right.publicationKey, "en") ||
+      left.payloadDigest.localeCompare(right.payloadDigest, "en")
+  )
+
+  if (sortedActions.some((action) => validateOutput(action.body).length)) {
+    throw new Error("Publication intent contains unsafe output")
+  }
+
   const base = {
     destination,
     headSha: result.headSha,
     titleDigest,
-    reviewRevision: 1,
-    actions,
+    reviewRevision,
+    actions: sortedActions,
     evidenceDigests: result.findings.flatMap((item) => item.evidenceIds),
     publicationIdentityDigest: identity.identityDigest
   }
@@ -125,12 +146,6 @@ export const prepareIntent = (
     ...base,
     intentDigest: canonicalDigest.json("ev.publication-intent.v1", base, "ev.publication-intent.v1")
   }
-}
-
-const serializeFinding = (finding: ReviewResult["findings"][number]): string => {
-  const label = finding.proposedSeverity === "minor" ? "suggestion" : "issue"
-
-  return `${label} (${finding.blocking ? "blocking" : "non-blocking"}): ${finding.title}\n\n${finding.impact}\n\nEvidence: ${finding.claim}\n\nValidation: ${finding.attemptedDisproof}\n\nSuggested direction: ${finding.remediationDirection}`
 }
 
 export class PublicationGate {
@@ -150,8 +165,21 @@ export class PublicationGate {
     let authorizationArtifactId: string
 
     if ("authority" in authority) {
+      const { approvalDigest, ...approvalBase } = authority
+      const expectedDestinationDigest = canonicalDigest.json(
+        "ev.publication-destination.v1",
+        intent.destination
+      )
+
       if (
+        approvalDigest !== canonicalDigest.json("ev.interactive-approval.v1", approvalBase) ||
+        authority.destinationDigest !== expectedDestinationDigest ||
+        authority.headSha !== intent.headSha ||
+        authority.titleDigest !== intent.titleDigest ||
+        authority.reviewRevision !== intent.reviewRevision ||
         authority.intentDigest !== intent.intentDigest ||
+        JSON.stringify(authority.payloadDigests) !==
+          JSON.stringify(intent.actions.map((action) => action.payloadDigest)) ||
         authority.publicationIdentityDigest !== identity.identityDigest ||
         new Date(authority.expiresAt) <= new Date() ||
         this.consumedNonces.has(authority.nonce)
@@ -198,14 +226,21 @@ export class PublicationGate {
 export const createInteractiveApproval = (
   intent: PublicationIntent,
   identity: PublicationIdentity,
-  ttlMs = 300_000
+  ttlMs = 300_000,
+  userProvenanceArtifactId = "interactive-local-user"
 ): InteractiveApproval => {
   const base = {
     authority: "human" as const,
+    destinationDigest: canonicalDigest.json("ev.publication-destination.v1", intent.destination),
+    headSha: intent.headSha,
+    titleDigest: intent.titleDigest,
+    reviewRevision: intent.reviewRevision,
     intentDigest: intent.intentDigest,
+    payloadDigests: intent.actions.map((action) => action.payloadDigest) as [string, ...string[]],
     publicationIdentityDigest: identity.identityDigest,
     nonce: randomBytes(24).toString("base64url"),
-    expiresAt: new Date(Date.now() + ttlMs).toISOString()
+    expiresAt: new Date(Date.now() + ttlMs).toISOString(),
+    userProvenanceArtifactId
   }
 
   return { ...base, approvalDigest: canonicalDigest.json("ev.interactive-approval.v1", base) }

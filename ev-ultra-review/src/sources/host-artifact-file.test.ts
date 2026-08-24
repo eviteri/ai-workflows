@@ -1,9 +1,13 @@
-import { mkdtemp, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { createJiraIssueHostArtifact } from "../domain/host-artifact.js"
-import { readHostArtifactFile, writeHostArtifactFile } from "./host-artifact-file.js"
+import {
+  readHostArtifactFile,
+  readOwnerOnlySecretFile,
+  writeHostArtifactFile
+} from "./host-artifact-file.js"
 
 const provenance = {
   harness: "copilot" as const,
@@ -67,5 +71,16 @@ describe("host artifact file handoff", () => {
     await symlink(path.join(root, "target.json"), path.join(root, "link.json"))
 
     await expect(readHostArtifactFile("link.json", root)).rejects.toThrow("non-symlink")
+  })
+
+  it("reads marker keys only from owner-only regular files", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-marker-key-"))
+    const file = path.join(root, "marker.key")
+
+    await writeFile(file, Buffer.alloc(32, 7))
+    await chmod(file, 0o644)
+    await expect(readOwnerOnlySecretFile(file)).rejects.toThrow("owner-only")
+    await chmod(file, 0o600)
+    await expect(readOwnerOnlySecretFile(file)).resolves.toEqual(Buffer.alloc(32, 7))
   })
 })

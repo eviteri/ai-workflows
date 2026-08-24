@@ -2,7 +2,7 @@ import { mkdtemp, readFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { OperationalLogger } from "./operational-logger.js"
+import { OperationalLogger, authoritativeMetrics } from "./operational-logger.js"
 import type { RunEvent } from "../domain/events.js"
 
 describe("operational logger", () => {
@@ -51,5 +51,51 @@ describe("operational logger", () => {
       metricId: "ev_review_stage_outcome_total",
       sequence: 1
     })
+  })
+
+  it("records allowlisted posting, unknown, and publication-block outcomes", () => {
+    const base = {
+      schemaVersion: 1 as const,
+      workflowVersion: "1.0.0",
+      runId: "run",
+      reviewRevision: 1,
+      stepId: "publication",
+      attempt: 1,
+      attemptEpoch: 1,
+      fencingToken: "fence",
+      timestamp: "2026-08-23T12:00:00.000Z",
+      artifactIds: ["artifact"],
+      payloadDigest: "digest"
+    }
+    const events: RunEvent[] = [
+      {
+        ...base,
+        sequence: 1,
+        type: "publication_action_started",
+        previousEventDigest: "GENESIS",
+        eventDigest: "event-1"
+      },
+      {
+        ...base,
+        sequence: 2,
+        type: "publication_action_unknown",
+        previousEventDigest: "event-1",
+        eventDigest: "event-2"
+      },
+      {
+        ...base,
+        sequence: 3,
+        type: "publication_partial",
+        previousEventDigest: "event-2",
+        eventDigest: "event-3"
+      }
+    ]
+    const metrics = authoritativeMetrics(events)
+
+    expect(metrics.map((metric) => [metric.metricId, metric.dimensions])).toEqual([
+      ["ev_review_publication_action_total", { status: "posting" }],
+      ["ev_review_publication_action_total", { status: "unknown" }],
+      ["ev_review_publication_block_total", { reason: "partial" }]
+    ])
   })
 })

@@ -7,10 +7,16 @@ import { renderMarkdown, type ReviewResult } from "./review/renderer.js"
 import {
   readBoundedJsonFile,
   readBoundedTextFile,
+  readOwnerOnlySecretFile,
+  writeNewJsonFile,
   writeHostArtifactFile
 } from "./sources/host-artifact-file.js"
 import { prepareHostArtifact, type HostCapabilityId } from "./sources/host-artifact-preparer.js"
 import { runDeterministicEvals } from "./evals/deterministic-evals.js"
+import {
+  createPublicationExecutionResponse,
+  createPublicationIdentityArtifact
+} from "./publication/publication-handoff.js"
 
 interface Parsed {
   command: string
@@ -78,6 +84,8 @@ const usage = (): string => `ev-ultra-review 0.5.0
 
 Usage:
   ev-ultra-review prepare-host-artifact --capability <id> --input <file> --output <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
+  ev-ultra-review prepare-publication-identity --input <file> --output <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
+  ev-ultra-review prepare-publication-response --input <file> --output <file>
   ev-ultra-review eval
   ev-ultra-review review --working-tree
   ev-ultra-review review --range <base...head>
@@ -92,7 +100,9 @@ Usage:
   ev-ultra-review resume <run-id>
   ev-ultra-review challenge <run-id> <finding-id> --statement <text> [--actor-id <id>]
   ev-ultra-review refresh-jira <run-id> --jira-artifact <file> [--jira-artifact <file> ...]
-  ev-ultra-review publish <run-id>
+  ev-ultra-review publish <run-id> --prepare --bitbucket-artifact <file> --identity-artifact <file>
+  ev-ultra-review approve-publication <run-id> --intent-digest <digest> --marker-key-file <owner-only-file> --user-provenance <id>
+  ev-ultra-review submit-publication <run-id> --artifact <file>
 `
 
 export const main = async (argv: string[], cwd = process.cwd()): Promise<void> => {
@@ -152,6 +162,63 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     const destination = await writeHostArtifactFile(output, artifact, cwd)
 
     process.stdout.write(`Prepared ${artifact.capabilityId} host artifact: ${destination}\n`)
+
+    return
+  }
+
+  if (parsed.command === "prepare-publication-identity") {
+    const input = stringFlag(parsed, "input")
+    const output = stringFlag(parsed, "output")
+    const harness = stringFlag(parsed, "harness")
+    const capabilityName = stringFlag(parsed, "capability-name")
+    const invocationId = stringFlag(parsed, "invocation-id")
+    const capturedAt = stringFlag(parsed, "captured-at") ?? new Date().toISOString()
+
+    if (
+      !input ||
+      !output ||
+      !capabilityName ||
+      !invocationId ||
+      !["copilot", "opencode"].includes(harness ?? "")
+    ) {
+      throw new Error(
+        "prepare-publication-identity requires input, output, harness, capability name, and invocation ID"
+      )
+    }
+
+    const raw = await readBoundedJsonFile(input, cwd)
+    const artifact = createPublicationIdentityArtifact({
+      ...(raw && typeof raw === "object" ? raw : {}),
+      schemaVersion: 1,
+      kind: "publication_identity",
+      provenance: {
+        harness: harness as "copilot" | "opencode",
+        capabilityName,
+        invocationId,
+        capturedAt
+      }
+    } as Parameters<typeof createPublicationIdentityArtifact>[0])
+    const destination = await writeNewJsonFile(output, artifact, cwd)
+
+    process.stdout.write(`Prepared publication identity artifact: ${destination}\n`)
+
+    return
+  }
+
+  if (parsed.command === "prepare-publication-response") {
+    const input = stringFlag(parsed, "input")
+    const output = stringFlag(parsed, "output")
+
+    if (!input || !output) {
+      throw new Error("prepare-publication-response requires input and output")
+    }
+
+    const response = createPublicationExecutionResponse(
+      (await readBoundedJsonFile(input, cwd)) as never
+    )
+    const destination = await writeNewJsonFile(output, response, cwd)
+
+    process.stdout.write(`Prepared publication execution response: ${destination}\n`)
 
     return
   }
@@ -271,6 +338,8 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       "challenge",
       "refresh-jira",
       "publish",
+      "approve-publication",
+      "submit-publication",
       "submit-analysis",
       "submit-verification"
     ].includes(parsed.command) &&
@@ -353,6 +422,14 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       )
     }
 
+    if (state.finalized && state.publication.status === "requested") {
+      process.stdout.write(
+        `Run ${runId} awaits publication capability output: ${path.join(store.runDir(runId as string), "publication-execution-packet.json")}\n`
+      )
+
+      return
+    }
+
     if (state.finalized) {
       process.stdout.write(`Run ${runId} is already finalized.\n`)
 
@@ -424,15 +501,70 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
   }
 
   if (parsed.command === "publish") {
-    const state = await store.state(runId as string)
+    const bitbucketArtifact = stringFlag(parsed, "bitbucket-artifact")
+    const identityArtifact = stringFlag(parsed, "identity-artifact")
 
-    if (!state.finalized || state.stale) {
-      throw new Error("Only the fresh latest finalized revision can be published")
+    if (!parsed.flags.has("prepare") || !bitbucketArtifact || !identityArtifact) {
+      throw new Error(
+        "publish requires --prepare, a fresh --bitbucket-artifact, and --identity-artifact"
+      )
     }
 
-    throw new Error(
-      "Publication requires a trusted PublicationIdentity, explicit approval/policy, shared fencing lease, and an available host Bitbucket write capability; none may be inferred from CLI environment alone."
+    const prepared = await service.preparePublication(
+      runId as string,
+      await readBoundedJsonFile(bitbucketArtifact, cwd),
+      await readBoundedJsonFile(identityArtifact, cwd)
     )
+
+    process.stdout.write(
+      `Publication preview prepared: ${prepared.intentPath}\nRun ID: ${prepared.runId}\nIntent digest: ${prepared.intentDigest}\n`
+    )
+
+    return
+  }
+
+  if (parsed.command === "approve-publication") {
+    const intentDigest = stringFlag(parsed, "intent-digest")
+    const markerKeyFile = stringFlag(parsed, "marker-key-file")
+    const userProvenance = stringFlag(parsed, "user-provenance")
+
+    if (!intentDigest || !markerKeyFile || !userProvenance) {
+      throw new Error(
+        "approve-publication requires --intent-digest, --marker-key-file, and --user-provenance"
+      )
+    }
+
+    const approved = await service.approvePublication(
+      runId as string,
+      intentDigest,
+      await readOwnerOnlySecretFile(markerKeyFile, cwd),
+      userProvenance
+    )
+
+    process.stdout.write(
+      `Publication execution packet prepared: ${approved.packetPath}\nRun ID: ${approved.runId}\nPacket digest: ${approved.packetDigest}\n`
+    )
+
+    return
+  }
+
+  if (parsed.command === "submit-publication") {
+    const artifact = stringFlag(parsed, "artifact")
+
+    if (!artifact) {
+      throw new Error("submit-publication requires --artifact")
+    }
+
+    const submitted = await service.submitPublication(
+      runId as string,
+      await readBoundedJsonFile(artifact, cwd)
+    )
+
+    process.stdout.write(
+      `Publication ${submitted.state}: ${submitted.resultPath}${submitted.recoveryPacketPath ? `\nRecovery scan packet: ${submitted.recoveryPacketPath}` : ""}\n`
+    )
+
+    return
   }
 
   if (parsed.command === "show-review") {

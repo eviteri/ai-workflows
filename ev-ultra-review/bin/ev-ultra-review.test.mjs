@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { Buffer } from "node:buffer"
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -402,6 +403,198 @@ describe("ev-ultra-review CLI", () => {
     expect(result.stdout).toContain("Bitbucket PR example/service#42")
     expect(result.stdout).toContain("PROJ-123")
     expect(result.stdout).toContain("Run artifacts:")
+    await writeFile(
+      path.join(root, "publication-identity.raw.json"),
+      JSON.stringify({
+        expectedActorUuid: "review-actor",
+        markerKeyId: "ev-key-1",
+        bitbucketCredentialHandleId: "existing-bitbucket-skill",
+        markerKeyHandleId: "local-marker-key",
+        trustSource: "interactive_credential_broker",
+        provenanceArtifactId: "interactive-user-session"
+      })
+    )
+    await run([
+      "prepare-publication-identity",
+      "--input",
+      "publication-identity.raw.json",
+      "--output",
+      "publication-identity.json",
+      "--harness",
+      "copilot",
+      "--capability-name",
+      "credential-broker",
+      "--invocation-id",
+      "identity-1",
+      "--captured-at",
+      "2026-08-23T12:03:00.000Z"
+    ])
+    const publicationPreview = await run([
+      "publish",
+      runId,
+      "--prepare",
+      "--bitbucket-artifact",
+      "bitbucket.artifact.json",
+      "--identity-artifact",
+      "publication-identity.json"
+    ])
+    const intentDigest = publicationPreview.stdout.match(/Intent digest: (.+)/)?.[1]
+
+    expect(intentDigest).toBeTruthy()
+    await writeFile(path.join(root, "marker.key"), Buffer.alloc(32, 7))
+    await chmod(path.join(root, "marker.key"), 0o600)
+    await run([
+      "approve-publication",
+      runId,
+      "--intent-digest",
+      intentDigest,
+      "--marker-key-file",
+      "marker.key",
+      "--user-provenance",
+      "interactive-user-session"
+    ])
+    const publicationPacket = JSON.parse(
+      await readFile(path.join(runDirectory, "publication-execution-packet.json"), "utf8")
+    )
+    const capturedAt = new Date().toISOString()
+    const acquiredAt = new Date(Date.now() - 1_000).toISOString()
+    const expiresAt = new Date(Date.now() + 60_000).toISOString()
+
+    await writeFile(
+      path.join(root, "publication-response.raw.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "publication_execution_response",
+        runId,
+        reviewRevision: publicationPacket.reviewRevision,
+        packetDigest: publicationPacket.packetDigest,
+        attemptEpoch: publicationPacket.attemptEpoch,
+        fencingToken: publicationPacket.fencingToken,
+        provenance: {
+          harness: "copilot",
+          capabilityName: "existing-bitbucket-skill",
+          invocationId: "publication-1",
+          capturedAt
+        },
+        lease: {
+          key: `example/service#42@${headSha}`,
+          ownerId: "publication-1",
+          fencingToken: "lease-1",
+          acquiredAt,
+          expiresAt,
+          heldThrough: capturedAt,
+          providerAttestationArtifactId: "shared-lease-proof"
+        },
+        freshState: {
+          headSha,
+          title: "PROJ-123 Change value",
+          titleDigest: publicationPacket.titleDigest,
+          comments: "complete"
+        },
+        actionResults: publicationPacket.actions.map((action) => ({
+          publicationKey: action.publicationKey,
+          state: "unknown",
+          reason: "The remote accepted the request but the response was lost."
+        }))
+      })
+    )
+    await run([
+      "prepare-publication-response",
+      "--input",
+      "publication-response.raw.json",
+      "--output",
+      "publication-response.json"
+    ])
+    const ambiguousPublication = await run([
+      "submit-publication",
+      runId,
+      "--artifact",
+      "publication-response.json"
+    ])
+
+    expect(ambiguousPublication.stdout).toContain("Publication partial")
+    expect(ambiguousPublication.stdout).toContain("Recovery scan packet")
+    const recoveryPacket = JSON.parse(
+      await readFile(path.join(runDirectory, "publication-execution-packet.json"), "utf8")
+    )
+
+    expect(recoveryPacket.mode).toBe("recovery_scan_only")
+    expect(recoveryPacket.fencingToken).not.toBe(publicationPacket.fencingToken)
+    const eventsBeforeStalePublication = (
+      await readFile(path.join(runDirectory, "events.jsonl"), "utf8")
+    )
+      .trim()
+      .split("\n").length
+
+    await expect(
+      run(["submit-publication", runId, "--artifact", "publication-response.json"])
+    ).rejects.toMatchObject({ stderr: expect.stringContaining("binding mismatch") })
+    const eventsAfterStalePublication = (
+      await readFile(path.join(runDirectory, "events.jsonl"), "utf8")
+    )
+      .trim()
+      .split("\n").length
+
+    expect(eventsAfterStalePublication).toBe(eventsBeforeStalePublication)
+    const recoveryCapturedAt = new Date().toISOString()
+
+    await writeFile(
+      path.join(root, "publication-recovery.raw.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "publication_execution_response",
+        runId,
+        reviewRevision: recoveryPacket.reviewRevision,
+        packetDigest: recoveryPacket.packetDigest,
+        attemptEpoch: recoveryPacket.attemptEpoch,
+        fencingToken: recoveryPacket.fencingToken,
+        provenance: {
+          harness: "copilot",
+          capabilityName: "existing-bitbucket-skill",
+          invocationId: "publication-recovery-1",
+          capturedAt: recoveryCapturedAt
+        },
+        lease: {
+          key: `example/service#42@${headSha}`,
+          ownerId: "publication-recovery-1",
+          fencingToken: "lease-2",
+          acquiredAt: new Date(Date.now() - 1_000).toISOString(),
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          heldThrough: recoveryCapturedAt,
+          providerAttestationArtifactId: "shared-lease-recovery-proof"
+        },
+        freshState: {
+          headSha,
+          title: "PROJ-123 Change value",
+          titleDigest: recoveryPacket.titleDigest,
+          comments: "complete"
+        },
+        actionResults: recoveryPacket.actions.map((action, index) => ({
+          publicationKey: action.publicationKey,
+          state: "adopted",
+          remoteComment: {
+            id: String(index + 1),
+            actorUuid: "review-actor",
+            body: action.transmittedBody
+          }
+        }))
+      })
+    )
+    await run([
+      "prepare-publication-response",
+      "--input",
+      "publication-recovery.raw.json",
+      "--output",
+      "publication-recovery.json"
+    ])
+    const publication = await run([
+      "submit-publication",
+      runId,
+      "--artifact",
+      "publication-recovery.json"
+    ])
+
+    expect(publication.stdout).toContain("Publication completed")
     const challenge = await run([
       "challenge",
       runId,
@@ -533,6 +726,12 @@ describe("ev-ultra-review CLI", () => {
     expect(eventTypes).toContain("feedback_issued")
     expect(eventTypes).toContain("lease_acquired")
     expect(eventTypes).toContain("lease_expired")
+    expect(eventTypes).toContain("publication_prepared")
+    expect(eventTypes).toContain("publication_approved")
+    expect(eventTypes).toContain("publication_action_unknown")
+    expect(eventTypes).toContain("publication_partial")
+    expect(eventTypes).toContain("publication_action_adopted")
+    expect(eventTypes).toContain("publication_completed")
     expect(eventTypes).toContain("challenge_received")
     expect(eventTypes).toContain("downstream_invalidated")
     expect(eventTypes).toContain("challenge_dispositioned")
