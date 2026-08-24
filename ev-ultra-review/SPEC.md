@@ -164,6 +164,8 @@ node bin/ev-ultra-review.mjs prepare-host-qualification --harness copilot --outp
 node bin/ev-ultra-review.mjs submit-host-qualification --request <request.json> --artifact <response.json> --output <report.json>
 node bin/ev-ultra-review.mjs qualification-status --harness copilot
 node bin/ev-ultra-review.mjs check-host-qualification --harness copilot --require non_production_live_qualified
+node bin/ev-ultra-review.mjs release-gate --harness copilot --require non_production_live_qualified --owner-id <owner>
+node bin/ev-ultra-review.mjs prepare-production-release-authorization --input <authorization.json> --output <owner-only-outside-worktree-file>
 node bin/ev-ultra-review.mjs resume <run-id>
 node bin/ev-ultra-review.mjs inspect <run-id>
 node bin/ev-ultra-review.mjs challenge <run-id> <finding-id>
@@ -172,6 +174,8 @@ node bin/ev-ultra-review.mjs publish <run-id> --prepare --bitbucket-artifact <fi
 node bin/ev-ultra-review.mjs approve-publication <run-id> --intent-digest <digest> --marker-key-file <file> --user-provenance <id>
 node bin/ev-ultra-review.mjs submit-publication <run-id> --artifact <file>
 ```
+
+For an automation policy containing a `production` destination, every command that supplies the policy also supplies `--release-authorization <owner-only-outside-worktree-file> --release-authorization-digest <separate-pin>`. Initial work-computer integration is read-only: it requires neither publication authority nor full write-capability qualification. The recommended first trial installs the CLI globally, installs one harness package, verifies a local review, fetches the PR base/head objects, and asks `ev-reviewer` for an explicitly non-publishing PR review from the matching local destination repository.
 
 Remote read-only handoff uses explicit files rather than credentials or a host SDK. The harness first saves the strict credential-free payload returned by an already-installed capability. `prepare-host-artifact` normalizes that payload, binds provenance and canonical digests, and creates a new owner-readable file without overwriting an existing path. `review --bitbucket-pr` accepts exactly one `--bitbucket-artifact` and a repeatable `--jira-artifact`; every title-derived key must have exactly one Jira artifact from the same harness. A local review accepts repeatable explicit `--jira` keys plus one matching Jira artifact per key and requires `--prepare`. The core rejects missing, duplicate, unexpected, or cross-harness artifacts. It also requires locally available base/head commits and exact changed-path parity with the complete Bitbucket diffstat before analyzing immutable local bytes.
 

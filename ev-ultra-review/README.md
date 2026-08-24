@@ -324,11 +324,21 @@ Each run is stored at `.ev-ultra-review/runs/<run-id>/`:
 
 ## Install into your existing harnesses
 
-Build first. Then copy the EV personal agents and canonical skills into one or both existing harness configurations:
+Build and install the EV CLI globally so an installed harness agent can invoke it from the repository being reviewed. Then copy the EV personal agents and canonical skills into one or both existing harness configurations:
 
 ```bash
+npm ci
+npm run build
+npm install --global .
+
 node dist/harnesses/copilot/install.mjs
 node dist/harnesses/opencode/install.mjs
+```
+
+Confirm the CLI is available before opening a work repository:
+
+```bash
+ev-ultra-review help
 ```
 
 The default destinations are:
@@ -344,6 +354,7 @@ Use `--target <directory>` to test or install into a non-default harness home. R
 ```bash
 node dist/harnesses/copilot/uninstall.mjs
 node dist/harnesses/opencode/uninstall.mjs
+npm uninstall --global ev-ultra-review
 ```
 
 Both installers keep a path/digest ownership manifest under the harness home, preserve unrelated files, refuse to overwrite modified or unowned files, and preserve user-modified files during uninstall. They do not install or replace Copilot/OpenCode and do not invoke a plugin manager.
@@ -351,6 +362,42 @@ Both installers keep a path/digest ownership manifest under the harness home, pr
 The source-level shims under `harnesses/` remain available to project contributors. Within the self-contained built distribution, each `dist/harnesses/<harness>/` directory contains `install.mjs`, `uninstall.mjs`, and `home/`, and every generated file is digest-bound in `dist/manifest.json`.
 
 After restarting the harness, select `ev-reviewer` (`/agent` in Copilot CLI, or the OpenCode agent selector) or invoke the `ev-review` command in OpenCode. Select `ev-host-qualifier` for qualification, or invoke OpenCode's `ev-qualify` command. The agents load the `ev-ultra-review` skill, reuse already-installed host capabilities, and invoke the package CLI. The TypeScript core—not an agent prompt—enforces workflow transitions, qualification validation/history, retry limits, integrity, finalization, and publication authorization.
+
+## First work-computer dogfood run
+
+Start read-only. Do not configure publication authority or marker keys for the first integration attempt.
+
+First confirm the local Git path works in a disposable or ordinary work repository:
+
+```bash
+cd /path/to/work-repository
+ev-ultra-review review --working-tree
+```
+
+For a committed branch comparison, use:
+
+```bash
+git fetch --all --prune
+ev-ultra-review review \
+  --branch "$(git branch --show-current)" \
+  --target origin/main
+```
+
+For the first Jira-backed Bitbucket test, choose a non-sensitive test PR when possible. The current directory must be the local checkout of the PR destination repository. It must have one unambiguous Bitbucket remote and contain the exact PR base and head commits, so fetch before starting:
+
+```bash
+git fetch --all --prune
+```
+
+Restart the harness after installation. In Copilot CLI, use `/agent` and select `ev-reviewer`. In OpenCode, select `ev-reviewer` or invoke `ev-review`. Give it this request, substituting the actual coordinates:
+
+> Run a read-only EV Ultra Review for Bitbucket PR `workspace/repository#123` using the Jira and Bitbucket capabilities already installed in this harness. The current directory is the local destination repository. Do not publish or modify Jira or Bitbucket.
+
+The coordinator should obtain a complete Bitbucket snapshot, derive every Jira key from the PR title, read every corresponding Jira issue, create credential-free normalized artifacts, validate the local repository/base/head identity, and continue through the strict analyzer and independent-verifier packets. It must block rather than accept partial pagination, missing ADF, incomplete diffstat, cross-harness provenance, unavailable commits, or mismatched changed paths.
+
+Host qualification is recommended but is not required for this first read-only review. Select `ev-host-qualifier` in Copilot or invoke `ev-qualify` in OpenCode and request synthetic contract probes when you are ready to inventory the environment. Full qualification expects Bitbucket PR read, Jira issue read, Bitbucket comment write, publication identity broker, and shared publication lease capabilities. A machine that currently has only Jira/Bitbucket read skills may therefore fail full qualification while read-only dogfooding remains available.
+
+Do not add Jira or Bitbucket credentials to EV configuration. Authentication remains entirely inside the already-installed host capabilities. Keep `publish`, automated-policy, and production-release flows disabled until the actual write capability, identity broker, and shared lease provider have passed qualification.
 
 ## Test and validation
 
