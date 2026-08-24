@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { Buffer } from "node:buffer"
-import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -32,6 +32,137 @@ const runSmokeReview = async () => {
 
 describe("ev-ultra-review CLI", () => {
   it("completes a local read-only smoke review", async () => runSmokeReview(), 30_000)
+
+  it("loads protected-base authority and validates credential-free host qualification", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-qualification-"))
+    const policyOutputRoot = await mkdtemp(path.join(os.tmpdir(), "ev-cli-policy-output-"))
+    const cli = path.resolve("bin/ev-ultra-review.mjs")
+    const run = (args) =>
+      execFileAsync(process.execPath, [cli, ...args], {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 10_000_000
+      })
+    const policy = {
+      schemaVersion: 1,
+      kind: "automation_policy",
+      allowedDestinations: [{ workspace: "example", repository: "service" }],
+      allowedActions: ["bitbucket.pr.comment.inline.issue"],
+      publicationLeaseProviderId: "shared-lease",
+      identityBrokerCapabilityName: "credential-broker",
+      bitbucketCredentialHandleId: "bitbucket-handle",
+      markerKeyHandleId: "marker-handle",
+      expectedActorUuid: "review-actor",
+      markerKeyId: "active-key",
+      acceptedMarkerKeyIds: ["active-key"],
+      retiredMarkerKeyIds: [],
+      protectedBaseRefs: ["refs/heads/main"],
+      trustArtifactId: "protected-policy"
+    }
+
+    await execFileAsync("git", ["init", "-b", "main", root])
+    await execFileAsync("git", ["-C", root, "config", "user.email", "ev@example.test"])
+    await execFileAsync("git", ["-C", root, "config", "user.name", "EV Test"])
+    await mkdir(path.join(root, "config"))
+    await writeFile(path.join(root, "config", "automation.json"), JSON.stringify(policy))
+    await execFileAsync("git", ["-C", root, "add", "config/automation.json"])
+    await execFileAsync("git", ["-C", root, "commit", "-m", "protected policy"])
+    const preparedPolicy = await run([
+      "prepare-automation-policy",
+      "--input",
+      "config/automation.json",
+      "--output",
+      path.join(policyOutputRoot, "policy.json")
+    ])
+    const pin = preparedPolicy.stdout.match(/Pinned digest: (.+)/)?.[1]
+
+    expect(pin).toBeTruthy()
+    await writeFile(
+      path.join(root, "identity.raw.json"),
+      JSON.stringify({
+        expectedActorUuid: "review-actor",
+        markerKeyId: "active-key",
+        bitbucketCredentialHandleId: "bitbucket-handle",
+        markerKeyHandleId: "marker-handle",
+        trustSource: "automation_policy_broker",
+        provenanceArtifactId: "broker-proof"
+      })
+    )
+    const identity = await run([
+      "prepare-publication-identity",
+      "--input",
+      "identity.raw.json",
+      "--output",
+      "identity.json",
+      "--automation-policy-base-ref",
+      "refs/heads/main",
+      "--automation-policy-repo-path",
+      "config/automation.json",
+      "--automation-policy-digest",
+      pin,
+      "--harness",
+      "copilot",
+      "--capability-name",
+      "credential-broker",
+      "--invocation-id",
+      "identity-probe"
+    ])
+
+    expect(identity.stdout).toContain("Prepared publication identity")
+    await run([
+      "prepare-host-qualification",
+      "--harness",
+      "copilot",
+      "--output",
+      "qualification-request.json"
+    ])
+    const request = JSON.parse(
+      await readFile(path.join(root, "qualification-request.json"), "utf8")
+    )
+    const capabilities = request.requiredCapabilities.map((capabilityId, index) => ({
+      capabilityId,
+      capabilityName: `installed-${capabilityId}`,
+      invocationId: `probe-${index}`,
+      probeMode: "synthetic_contract",
+      status: "passed",
+      credentialBoundary: "host_owned",
+      artifactId: `artifact-${index}`,
+      evidenceDigest: String(index + 1).repeat(64)
+    }))
+
+    await writeFile(
+      path.join(root, "qualification-response.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "host_qualification_response",
+        requestDigest: request.requestDigest,
+        harness: "copilot",
+        capturedAt: new Date().toISOString(),
+        coordinatorCapabilityName: "ev-host-qualifier",
+        coordinatorInvocationId: "qualification-1",
+        capabilities,
+        leaseConformance: {
+          providerId: "shared-lease",
+          checks: ["ownership", "mutual_exclusion", "renewal", "release", "stale_fence_rejection"],
+          firstFencingTokenDigest: "a".repeat(64),
+          secondFencingTokenDigest: "b".repeat(64),
+          evidenceArtifactId: "lease-conformance"
+        }
+      })
+    )
+    const qualified = await run([
+      "submit-host-qualification",
+      "--request",
+      "qualification-request.json",
+      "--artifact",
+      "qualification-response.json",
+      "--output",
+      "qualification-report.json"
+    ])
+
+    expect(qualified.stdout).toContain("Host qualification contract_ready")
+    expect(qualified.stdout).toContain("Production authorization: not_claimed")
+  }, 30_000)
 
   it("prepares a local Jira range review through host artifacts", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-local-jira-"))
@@ -737,12 +868,14 @@ describe("ev-ultra-review CLI", () => {
         candidateDispositions: [
           {
             candidateId: candidate.id,
-            state: "dismissed",
+            state: "verified",
             validationIds: [sourceEvidenceId],
             attemptedDisproof: "Reconsidered the caller contract using the human counterexample.",
             confidence: "high",
-            remediationDirection: "No change is required.",
-            reason: "Fresh counterevidence disproved the affected-path claim."
+            remediationDirection:
+              "Document the accepted values and add a focused consumer contract test.",
+            reason:
+              "Fresh counterevidence narrows the remediation but the compatibility risk remains."
           }
         ],
         jiraCriterionDispositions: challengePacket.jiraCriteria.map((criterion) => ({
@@ -760,7 +893,7 @@ describe("ev-ultra-review CLI", () => {
       "verification-response.json"
     ])
 
-    expect(revised.stdout).toContain("No verified findings")
+    expect(revised.stdout).toContain(candidate.title)
     const correction = await run([
       "publish",
       runId,
@@ -784,8 +917,9 @@ describe("ev-ultra-review CLI", () => {
     )
 
     expect(correctionPacket.actions).toMatchObject([
-      { kind: "reply_create", parentCommentId: "1", correctionKind: "withdrawn" }
+      { kind: "reply_create", parentCommentId: "1", correctionKind: "corrected" }
     ])
+    expect(correctionPacket.actions[0].body).toContain("add a focused consumer contract test")
     await writeFile(
       path.join(root, "jira-refreshed.raw.json"),
       JSON.stringify({

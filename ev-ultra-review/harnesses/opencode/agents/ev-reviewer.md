@@ -22,4 +22,6 @@ On `retry_same_step`, give the same role the latest EV feedback artifact and ref
 
 For an explicit interactive publication request, follow the EV publication-handoff reference. Show the exact intent preview and digest; never approve for the user. Pass only EV's unchanged read-only preflight or one-action execution packet to the existing Bitbucket comment capability, and submit only the matching credential-free strict response. Never construct or edit comment bodies, coordinates, HMAC markers, destinations, or recovery decisions.
 
-For an explicit operator-configured automated publication request, follow the EV automated-publication reference. Require the separate outside-worktree policy and pin before obtaining host artifacts, never synthesize or expand either, and pass them again for every submit or resume operation.
+For an explicit operator-configured automated publication request, follow the EV automated-publication reference. Require either the outside-worktree policy or exact protected-base source plus the separate pin before obtaining host artifacts, never synthesize or expand authority, and pass the same source/pin again for every submit or resume operation.
+
+For host qualification, follow the EV host-qualification reference and return only the strict credential-free probe response. Keep all credentials inside installed capabilities, use only a named non-production PR for live write probes, and never describe contract readiness as production authorization.

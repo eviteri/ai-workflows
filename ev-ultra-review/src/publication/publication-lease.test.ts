@@ -50,4 +50,35 @@ describe("publication lease provider conformance", () => {
       "concurrent ownership"
     )
   })
+
+  it("rejects renewal loss and non-monotonic fencing faults", async () => {
+    class RenewalLossProvider extends InMemoryTestLeaseProvider {
+      override async renew(lease: PublicationLease): Promise<PublicationLease> {
+        return { ...lease, fencingToken: `${lease.fencingToken}-changed` }
+      }
+    }
+
+    class ReusedFenceProvider extends InMemoryTestLeaseProvider {
+      private firstToken: string | undefined
+
+      override async acquire(
+        key: string,
+        ownerId: string,
+        timeoutMs: number
+      ): Promise<PublicationLease> {
+        const lease = await super.acquire(key, ownerId, timeoutMs)
+
+        this.firstToken ??= lease.fencingToken
+
+        return { ...lease, fencingToken: this.firstToken }
+      }
+    }
+
+    await expect(runPublicationLeaseProviderConformance(new RenewalLossProvider())).rejects.toThrow(
+      "renewal"
+    )
+    await expect(runPublicationLeaseProviderConformance(new ReusedFenceProvider())).rejects.toThrow(
+      "fencing"
+    )
+  })
 })

@@ -27,8 +27,14 @@ import {
 import {
   assertAutomationIdentity,
   automationPolicyDigest,
-  loadExplicitAutomationPolicy
+  loadExplicitAutomationPolicy,
+  loadProtectedBaseAutomationPolicy,
+  type TrustedAutomationPolicy
 } from "./publication/automation-policy.js"
+import {
+  createHostQualificationRequest,
+  validateHostQualificationResponse
+} from "./qualification/host-qualification.js"
 
 interface Parsed {
   command: string
@@ -92,13 +98,64 @@ const stringFlags = (parsed: Parsed, name: string): string[] =>
     return value
   })
 
+const hasAutomationPolicyFlags = (parsed: Parsed): boolean =>
+  [
+    "automation-policy",
+    "automation-policy-digest",
+    "automation-policy-base-ref",
+    "automation-policy-repo-path"
+  ].some((name) => parsed.flags.has(name))
+
+const loadAutomationPolicyFromFlags = async (
+  parsed: Parsed,
+  cwd: string,
+  required: boolean
+): Promise<TrustedAutomationPolicy | undefined> => {
+  const explicitFile = stringFlag(parsed, "automation-policy")
+  const pinnedDigest = stringFlag(parsed, "automation-policy-digest")
+  const protectedBaseRef = stringFlag(parsed, "automation-policy-base-ref")
+  const protectedBasePolicyPath = stringFlag(parsed, "automation-policy-repo-path")
+  const explicit = Boolean(explicitFile)
+  const protectedBase = Boolean(protectedBaseRef || protectedBasePolicyPath)
+  const any = hasAutomationPolicyFlags(parsed)
+
+  if (!any && !required) {
+    return undefined
+  }
+
+  if (
+    !pinnedDigest ||
+    explicit === protectedBase ||
+    (protectedBase && (!protectedBaseRef || !protectedBasePolicyPath))
+  ) {
+    throw new Error(
+      "Automation authority requires a separate digest and exactly one complete explicit-path or protected-base policy source"
+    )
+  }
+
+  return explicit
+    ? loadExplicitAutomationPolicy({
+        file: path.resolve(cwd, explicitFile as string),
+        repositoryRoot: cwd,
+        pinnedDigest
+      })
+    : loadProtectedBaseAutomationPolicy({
+        repositoryRoot: cwd,
+        protectedBaseRef: protectedBaseRef as string,
+        policyPath: protectedBasePolicyPath as string,
+        pinnedDigest
+      })
+}
+
 const usage = (): string => `ev-ultra-review 0.5.0
 
 Usage:
   ev-ultra-review prepare-host-artifact --capability <id> --input <file> --output <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
   ev-ultra-review prepare-publication-trust-policy --input <file> --output <owner-only-file>
   ev-ultra-review prepare-automation-policy --input <file> --output <owner-only-outside-worktree-file>
-  ev-ultra-review prepare-publication-identity --input <file> --output <file> <--trust-policy <file>|--automation-policy <outside-file> --automation-policy-digest <sha256>> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
+  ev-ultra-review prepare-host-qualification --harness <copilot|opencode> --output <file>
+  ev-ultra-review submit-host-qualification --request <file> --artifact <credential-free-response-file> --output <report-file>
+  ev-ultra-review prepare-publication-identity --input <file> --output <file> <--trust-policy <file>|<automation-policy-source> --automation-policy-digest <sha256>> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
   ev-ultra-review prepare-publication-response --input <file> --output <file>
   ev-ultra-review eval
   ev-ultra-review review --working-tree
@@ -106,17 +163,21 @@ Usage:
   ev-ultra-review review --branch <branch> --target <ref>
   ev-ultra-review review <--working-tree|--range <base...head>|--branch <branch> --target <ref>> --jira <KEY> [--jira <KEY> ...] --jira-artifact <file> [--jira-artifact <file> ...] --prepare
   ev-ultra-review review --bitbucket-pr <workspace/repo#id> --bitbucket-artifact <file> [--jira-artifact <file> ...]
-  ev-ultra-review review --bitbucket-pr <workspace/repo#id> --bitbucket-artifact <file> [--jira-artifact <file> ...] --prepare [--publish-mode automated --automation-policy <outside-worktree-file> --automation-policy-digest <sha256>]
+  ev-ultra-review review --bitbucket-pr <workspace/repo#id> --bitbucket-artifact <file> [--jira-artifact <file> ...] --prepare [--publish-mode automated <automation-policy-source> --automation-policy-digest <sha256>]
   ev-ultra-review submit-analysis <run-id> --artifact <file>
   ev-ultra-review submit-verification <run-id> --artifact <file>
   ev-ultra-review inspect <run-id> [--json]
   ev-ultra-review audit <run-id>
-  ev-ultra-review resume <run-id> [--automation-policy <outside-file> --automation-policy-digest <sha256>]
+  ev-ultra-review resume <run-id> [<automation-policy-source> --automation-policy-digest <sha256>]
   ev-ultra-review challenge <run-id> <finding-id> --statement <text> [--actor-id <id>]
   ev-ultra-review refresh-jira <run-id> --jira-artifact <file> [--jira-artifact <file> ...]
-  ev-ultra-review publish <run-id> --prepare --bitbucket-artifact <file> --identity-artifact <file> [--correction-finding-id <id>] [--trust-policy <owner-only-file>|--publish-mode automated --automation-policy <outside-file> --automation-policy-digest <sha256> --marker-key-file <owner-only-file>]
+  ev-ultra-review publish <run-id> --prepare --bitbucket-artifact <file> --identity-artifact <file> [--correction-finding-id <id>] [--trust-policy <owner-only-file>|--publish-mode automated <automation-policy-source> --automation-policy-digest <sha256> --marker-key-file <owner-only-file>]
   ev-ultra-review approve-publication <run-id> --intent-digest <digest> --marker-key-file <owner-only-file> --user-provenance <id>
-  ev-ultra-review submit-publication <run-id> --artifact <file> [--automation-policy <outside-file> --automation-policy-digest <sha256>]
+  ev-ultra-review submit-publication <run-id> --artifact <file> [<automation-policy-source> --automation-policy-digest <sha256>]
+
+Automation policy source:
+  --automation-policy <outside-worktree-file>
+  --automation-policy-base-ref <refs/heads/...|refs/remotes/...> --automation-policy-repo-path <path-at-ref>
 `
 
 export const main = async (argv: string[], cwd = process.cwd()): Promise<void> => {
@@ -215,6 +276,46 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     return
   }
 
+  if (parsed.command === "prepare-host-qualification") {
+    const harness = stringFlag(parsed, "harness")
+    const output = stringFlag(parsed, "output")
+
+    if (!output || !["copilot", "opencode"].includes(harness ?? "")) {
+      throw new Error("prepare-host-qualification requires a supported harness and output")
+    }
+
+    const request = createHostQualificationRequest(harness as "copilot" | "opencode")
+    const destination = await writeNewJsonFile(output, request, cwd)
+
+    process.stdout.write(
+      `Prepared host qualification request: ${destination}\nRequest digest: ${request.requestDigest}\n`
+    )
+
+    return
+  }
+
+  if (parsed.command === "submit-host-qualification") {
+    const request = stringFlag(parsed, "request")
+    const artifact = stringFlag(parsed, "artifact")
+    const output = stringFlag(parsed, "output")
+
+    if (!request || !artifact || !output) {
+      throw new Error("submit-host-qualification requires request, artifact, and output")
+    }
+
+    const report = validateHostQualificationResponse(
+      await readBoundedJsonFile(request, cwd),
+      await readBoundedJsonFile(artifact, cwd)
+    )
+    const destination = await writeNewJsonFile(output, report, cwd)
+
+    process.stdout.write(
+      `Host qualification ${report.status}: ${destination}\nQualification digest: ${report.qualificationDigest}\nProduction authorization: ${report.liveProductionQualification}\n`
+    )
+
+    return
+  }
+
   if (parsed.command === "prepare-publication-identity") {
     const input = stringFlag(parsed, "input")
     const output = stringFlag(parsed, "output")
@@ -223,11 +324,8 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     const invocationId = stringFlag(parsed, "invocation-id")
     const capturedAt = stringFlag(parsed, "captured-at") ?? new Date().toISOString()
     const trustPolicyFile = stringFlag(parsed, "trust-policy")
-    const automationPolicyFile = stringFlag(parsed, "automation-policy")
-    const automationPolicyPin = stringFlag(parsed, "automation-policy-digest")
     const interactive = Boolean(trustPolicyFile)
-    const automated = Boolean(automationPolicyFile && automationPolicyPin)
-    const hasAutomationPolicyFlag = Boolean(automationPolicyFile || automationPolicyPin)
+    const automated = hasAutomationPolicyFlags(parsed)
 
     if (
       !input ||
@@ -235,7 +333,6 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       !capabilityName ||
       !invocationId ||
       interactive === automated ||
-      hasAutomationPolicyFlag !== automated ||
       !["copilot", "opencode"].includes(harness ?? "")
     ) {
       throw new Error(
@@ -269,11 +366,11 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       } as Parameters<typeof createPublicationIdentityArtifact>[0])
       assertTrustedPublicationIdentity(trustPolicy, artifact)
     } else {
-      const policy = await loadExplicitAutomationPolicy({
-        file: path.resolve(cwd, automationPolicyFile as string),
-        repositoryRoot: cwd,
-        pinnedDigest: automationPolicyPin as string
-      })
+      const policy = await loadAutomationPolicyFromFlags(parsed, cwd, true)
+
+      if (!policy) {
+        throw new Error("Automated publication identity requires an automation policy")
+      }
 
       artifact = createPublicationIdentityArtifact({
         ...(raw && typeof raw === "object" ? raw : {}),
@@ -349,24 +446,14 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       }
 
       if (publishMode === "automated") {
-        const policyFile = stringFlag(parsed, "automation-policy")
-        const pinnedDigest = stringFlag(parsed, "automation-policy-digest")
-
-        if (!parsed.flags.has("prepare") || !policyFile || !pinnedDigest) {
+        if (!parsed.flags.has("prepare")) {
           throw new Error(
-            "Automated publication review requires --prepare, --automation-policy, and --automation-policy-digest"
+            "Automated publication review requires --prepare and a complete automation policy authority"
           )
         }
 
-        automationPolicy = await loadExplicitAutomationPolicy({
-          file: path.resolve(cwd, policyFile),
-          repositoryRoot: cwd,
-          pinnedDigest
-        })
-      } else if (
-        parsed.flags.has("automation-policy") ||
-        parsed.flags.has("automation-policy-digest")
-      ) {
+        automationPolicy = await loadAutomationPolicyFromFlags(parsed, cwd, true)
+      } else if (hasAutomationPolicyFlags(parsed)) {
         throw new Error("Automation policy flags require --publish-mode automated")
       }
 
@@ -538,21 +625,7 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
   }
 
   if (parsed.command === "resume") {
-    const automationPolicyFile = stringFlag(parsed, "automation-policy")
-    const automationPolicyPin = stringFlag(parsed, "automation-policy-digest")
-
-    if (Boolean(automationPolicyFile) !== Boolean(automationPolicyPin)) {
-      throw new Error("resume automation policy path and digest must be supplied together")
-    }
-
-    const automationPolicy =
-      automationPolicyFile && automationPolicyPin
-        ? await loadExplicitAutomationPolicy({
-            file: path.resolve(cwd, automationPolicyFile),
-            repositoryRoot: cwd,
-            pinnedDigest: automationPolicyPin
-          })
-        : undefined
+    const automationPolicy = await loadAutomationPolicyFromFlags(parsed, cwd, false)
     const recovery = await store.recover(runId as string)
     const state = await store.rebuildState(runId as string)
 
@@ -662,8 +735,6 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     const identityArtifact = stringFlag(parsed, "identity-artifact")
     const trustPolicy = stringFlag(parsed, "trust-policy")
     const publishMode = stringFlag(parsed, "publish-mode")
-    const automationPolicyFile = stringFlag(parsed, "automation-policy")
-    const automationPolicyPin = stringFlag(parsed, "automation-policy-digest")
     const markerKeyFile = stringFlag(parsed, "marker-key-file")
     const correctionFindingId = stringFlag(parsed, "correction-finding-id")
     const automated = publishMode === "automated"
@@ -673,8 +744,8 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       !bitbucketArtifact ||
       !identityArtifact ||
       (automated
-        ? !automationPolicyFile || !automationPolicyPin || !markerKeyFile || Boolean(trustPolicy)
-        : !trustPolicy || Boolean(automationPolicyFile || automationPolicyPin || markerKeyFile))
+        ? !hasAutomationPolicyFlags(parsed) || !markerKeyFile || Boolean(trustPolicy)
+        : !trustPolicy || Boolean(hasAutomationPolicyFlags(parsed) || markerKeyFile))
     ) {
       throw new Error(
         "publish requires --prepare, fresh Bitbucket/identity artifacts, and exactly one complete interactive or automated authority mode"
@@ -682,12 +753,12 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     }
 
     const authorityPolicy = automated
-      ? await loadExplicitAutomationPolicy({
-          file: path.resolve(cwd, automationPolicyFile as string),
-          repositoryRoot: cwd,
-          pinnedDigest: automationPolicyPin as string
-        })
+      ? await loadAutomationPolicyFromFlags(parsed, cwd, true)
       : await readOwnerOnlyJsonFile(trustPolicy as string, cwd)
+
+    if (!authorityPolicy) {
+      throw new Error("Publication authority policy could not be loaded")
+    }
 
     const prepared = await service.preparePublication(
       runId as string,
@@ -745,27 +816,12 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
 
   if (parsed.command === "submit-publication") {
     const artifact = stringFlag(parsed, "artifact")
-    const automationPolicyFile = stringFlag(parsed, "automation-policy")
-    const automationPolicyPin = stringFlag(parsed, "automation-policy-digest")
 
     if (!artifact) {
       throw new Error("submit-publication requires --artifact")
     }
 
-    if (Boolean(automationPolicyFile) !== Boolean(automationPolicyPin)) {
-      throw new Error(
-        "submit-publication automation policy path and digest must be supplied together"
-      )
-    }
-
-    const automationPolicy =
-      automationPolicyFile && automationPolicyPin
-        ? await loadExplicitAutomationPolicy({
-            file: path.resolve(cwd, automationPolicyFile),
-            repositoryRoot: cwd,
-            pinnedDigest: automationPolicyPin
-          })
-        : undefined
+    const automationPolicy = await loadAutomationPolicyFromFlags(parsed, cwd, false)
 
     const submitted = await service.submitPublication(
       runId as string,

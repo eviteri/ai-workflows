@@ -24,7 +24,11 @@ import {
   prepareCorrectionIntent,
   prepareIntent
 } from "../publication/publication-gate.js"
-import { assertAutomationIntent } from "../publication/automation-policy.js"
+import {
+  assertAutomationIntent,
+  assertAutomationPolicyContinuation,
+  automationPolicyDigest
+} from "../publication/automation-policy.js"
 import {
   createLeaseBoundExecutionPacket,
   createPublicationExecutionPacket,
@@ -651,6 +655,71 @@ const scenarioDefinitions: Array<{
         correction.actions[0].supersedesPublicationKey !== "k".repeat(64)
       ) {
         throw new Error("Correction intent lost prior-thread provenance")
+      }
+    }
+  },
+  {
+    scenarioId: "automation-policy-continuation-locator-drift-rejected",
+    category: "publication",
+    run: () => {
+      const input = {
+        schemaVersion: 1 as const,
+        kind: "automation_policy" as const,
+        allowedDestinations: [{ workspace: "eval", repository: "repository" }],
+        allowedActions: ["bitbucket.pr.comment.inline.issue" as const],
+        publicationLeaseProviderId: "qualified-lease",
+        identityBrokerCapabilityName: "broker",
+        bitbucketCredentialHandleId: "bitbucket-handle",
+        markerKeyHandleId: "marker-handle",
+        expectedActorUuid: "actor",
+        markerKeyId: "active-key",
+        acceptedMarkerKeyIds: ["active-key"],
+        retiredMarkerKeyIds: [],
+        protectedBaseRefs: ["refs/heads/main"],
+        trustArtifactId: "operator-policy"
+      }
+      const policy = {
+        ...input,
+        source: "explicit_cli_path" as const,
+        canonicalPathDigest: "a".repeat(64),
+        policyDigest: automationPolicyDigest(input)
+      }
+
+      expectThrows(() =>
+        assertAutomationPolicyContinuation(policy, {
+          ...policy,
+          canonicalPathDigest: "b".repeat(64)
+        })
+      )
+    }
+  },
+  {
+    scenarioId: "publication-corrected-reply-carries-revalidated-content",
+    category: "publication",
+    run: () => {
+      const { identity } = publicationFixture()
+      const correction = prepareCorrectionIntent({
+        destination: { workspace: "eval", repository: "repository", pullRequestId: 1 },
+        headSha: "b".repeat(40),
+        titleDigest: "t".repeat(64),
+        reviewRevision: 2,
+        identity,
+        prior: {
+          findingId: "finding-1",
+          publicationKey: "k".repeat(64),
+          payloadDigest: "d".repeat(64),
+          remoteCommentId: "42"
+        },
+        correctionKind: "corrected",
+        explanation: "Revalidation changed the remediation to add a focused contract test.",
+        evidenceDigests: ["e".repeat(64)]
+      })
+
+      if (
+        correction.actions[0]?.correctionKind !== "corrected" ||
+        !correction.actions[0].body.includes("focused contract test")
+      ) {
+        throw new Error("Corrected reply omitted the revalidated content")
       }
     }
   },

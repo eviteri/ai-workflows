@@ -27,7 +27,7 @@ npm run build
 
 ## Configuration
 
-Non-secret configuration may be placed in `.ev-ultra-review/config.json`. Unknown keys are rejected. See `config/workflow-policy.json`, `config/finding-policy.json`, and `config/automation-policy.example.json` for the versioned defaults and automation-policy shape. Automated authority uses only a separately pinned owner-only policy outside the reviewed worktree; repository configuration cannot grant it.
+Non-secret configuration may be placed in `.ev-ultra-review/config.json`. Unknown keys are rejected. See `config/workflow-policy.json`, `config/finding-policy.json`, and `config/automation-policy.example.json` for the versioned defaults and automation-policy shape. Automated authority uses a separate pin plus either an owner-only policy outside the reviewed worktree or a policy at an exact verified protected-base commit; PR-head configuration cannot grant it.
 
 EV does not request or store Jira/Bitbucket credentials. Its personal agents reuse the Jira and Bitbucket skills or tools already authenticated in Copilot or OpenCode and pass normalized, source-attributed artifacts into the deterministic workflow. Raw credential and marker-key values must never enter model inputs, events, artifacts, logs, or reports.
 
@@ -211,6 +211,16 @@ node bin/ev-ultra-review.mjs prepare-automation-policy \
   --output /trusted/ev-review-automation.json
 ```
 
+Alternatively, commit the same policy to a protected base and use its full trusted ref and repository-relative path everywhere that the explicit `--automation-policy` flag appears:
+
+```bash
+--automation-policy-base-ref refs/remotes/origin/main \
+--automation-policy-repo-path config/ev-review-automation.json \
+--automation-policy-digest <separately-pinned-digest>
+```
+
+EV resolves the ref to one commit before host-artifact processing, reads the policy from that Git object, and later requires the declared PR base SHA to equal that commit. A moving checkout, PR-head file, unrelated base, or changed continuation locator is rejected.
+
 Start the prepared PR review with the policy and separate pin. EV resolves and validates the policy before reading Bitbucket/Jira host artifacts and records `automation_policy_loaded` during bootstrap:
 
 ```bash
@@ -236,9 +246,30 @@ node bin/ev-ultra-review.mjs publish <run-id> --prepare \
   --marker-key-file /secure/path/ev-marker.key
 ```
 
-Every `submit-publication` and publication `resume` repeats the policy path/digest validation. Corrective withdrawal replies use `publish ... --correction-finding-id <id>` after challenge revalidation; EV resolves the original remote thread from ledger truth. Policies separately allow reply corrections and list accepted versus retired marker-key IDs. External writes still require the existing Bitbucket capability and a provider that passes `runPublicationLeaseProviderConformance`.
+Every `submit-publication` and publication `resume` repeats the policy source/digest validation. Corrective withdrawal or changed-finding replies use `publish ... --correction-finding-id <id>` after challenge revalidation; EV resolves the original remote thread from ledger truth and embeds the exact corrected finding when it remains valid. An unchanged confirmation cannot create a correction. Policies separately allow reply corrections and list accepted versus retired marker-key IDs. External writes still require the existing Bitbucket capability and a provider that passes `runPublicationLeaseProviderConformance`.
 
-The current policy loader supports only an explicit operator-managed path; protected-base-revision policy resolution is not implemented. Corrective replies currently cover findings withdrawn by challenge revalidation, not findings that remain valid with edited content. Production GA also requires live qualification of the actual harness, Bitbucket capability, shared lease provider, fault environment, and operational ownership.
+Production GA still requires live qualification of the actual harness, Bitbucket capability, shared lease provider, fault environment, and operational ownership.
+
+## Host qualification
+
+Create a short-lived qualification request for the harness you installed:
+
+```bash
+node bin/ev-ultra-review.mjs prepare-host-qualification \
+  --harness copilot \
+  --output /tmp/ev-host-qualification-request.json
+```
+
+Give that unchanged request to the EV reviewer in the selected harness. It probes the installed Jira-read, Bitbucket-read/comment, publication-identity-broker, and shared-lease capabilities while keeping credentials inside them. Save its strict response, then validate it:
+
+```bash
+node bin/ev-ultra-review.mjs submit-host-qualification \
+  --request /tmp/ev-host-qualification-request.json \
+  --artifact /tmp/ev-host-qualification-response.json \
+  --output /tmp/ev-host-qualification-report.json
+```
+
+The report distinguishes `contract_ready` synthetic evidence from `non_production_live_qualified` evidence. Live probes must name a non-production target. Neither status authorizes production publishing; every report explicitly records `liveProductionQualification: not_claimed`.
 
 ## Run artifacts
 

@@ -62,6 +62,7 @@ import {
   type PublicationIdentity,
   type PublicationIntent
 } from "../publication/publication-gate.js"
+import { renderFindingComment, serializeComment } from "../publication/conventional-comments.js"
 import {
   createLeaseBoundExecutionPacket,
   createPublicationPreflightPacket,
@@ -85,6 +86,7 @@ import {
 import {
   assertAutomationIdentity,
   assertAutomationIntent,
+  assertAutomationPolicyContinuation,
   parseTrustedAutomationPolicy,
   type TrustedAutomationPolicy
 } from "../publication/automation-policy.js"
@@ -292,6 +294,16 @@ export class ReviewService {
         }
 
         const pr = accepted.bitbucket.payload
+
+        if (
+          input.automationPolicy?.source === "protected_base_revision" &&
+          input.automationPolicy.protectedBaseSha !== pr.baseSha
+        ) {
+          throw new Error(
+            "Protected-base automation policy commit does not match the PR destination base SHA"
+          )
+        }
+
         const source: LocalSource = { kind: "range", range: `${pr.baseSha}...${pr.headSha}` }
 
         return {
@@ -397,8 +409,19 @@ export class ReviewService {
         "automation_policy_loaded"
       )
 
-      if (loadedPolicy.value.policyDigest !== automationPolicy.policyDigest) {
-        throw new Error("Publication automation policy differs from the bootstrap trust policy")
+      assertAutomationPolicyContinuation(
+        loadedPolicy.value,
+        automationPolicy,
+        hostArtifact.payload.baseSha
+      )
+
+      if (
+        automationPolicy.source === "protected_base_revision" &&
+        automationPolicy.protectedBaseSha !== hostArtifact.payload.baseSha
+      ) {
+        throw new Error(
+          "Protected-base automation policy no longer matches the PR destination base SHA"
+        )
       }
     } else {
       assertTrustedPublicationIdentity(
@@ -508,7 +531,7 @@ export class ReviewService {
 
     const identity = publicationIdentityFromArtifact(identityArtifact)
     const intent = options.correctionFindingId
-      ? await this.prepareWithdrawnFindingCorrection({
+      ? await this.prepareFindingCorrection({
           runId,
           findingId: options.correctionFindingId,
           destination,
@@ -810,19 +833,16 @@ export class ReviewService {
         throw new Error("Automated publication continuation requires the pinned automation policy")
       }
 
-      const currentPolicy = parseTrustedAutomationPolicy(currentAutomationPolicy)
       const storedPolicy = await this.store.getArtifact<TrustedAutomationPolicy>(
         runId,
         preparation.value.trustPolicyArtifactId
       )
+      const currentPolicy = assertAutomationPolicyContinuation(
+        storedPolicy.value,
+        currentAutomationPolicy
+      )
 
-      if (
-        currentPolicy.policyDigest !== storedPolicy.value.policyDigest ||
-        currentPolicy.canonicalPathDigest !== storedPolicy.value.canonicalPathDigest ||
-        (currentPolicy.expiresAt && new Date(currentPolicy.expiresAt) <= new Date())
-      ) {
-        throw new Error("Automated publication policy expired or drifted")
-      }
+      currentAutomationPolicy = currentPolicy
     }
 
     const identityRecord = await this.store.getArtifact<PublicationIdentityArtifact>(
@@ -872,18 +892,16 @@ export class ReviewService {
         throw new Error("Automated publication resume requires the pinned automation policy")
       }
 
-      const currentPolicy = parseTrustedAutomationPolicy(currentAutomationPolicy)
       const storedPolicy = await this.store.getArtifact<TrustedAutomationPolicy>(
         runId,
         preparation.value.trustPolicyArtifactId
       )
+      const currentPolicy = assertAutomationPolicyContinuation(
+        storedPolicy.value,
+        currentAutomationPolicy
+      )
 
-      if (
-        currentPolicy.policyDigest !== storedPolicy.value.policyDigest ||
-        currentPolicy.canonicalPathDigest !== storedPolicy.value.canonicalPathDigest
-      ) {
-        throw new Error("Automated publication resume policy expired or drifted")
-      }
+      currentAutomationPolicy = currentPolicy
     }
 
     const packetRecord = await this.latestEventArtifact<PublicationPreflightPacket>(
@@ -2819,7 +2837,7 @@ export class ReviewService {
     return { artifactId: artifact.artifactId, digest: artifact.digest, value: artifact.value }
   }
 
-  private async prepareWithdrawnFindingCorrection(input: {
+  private async prepareFindingCorrection(input: {
     runId: string
     findingId: string
     destination: PublicationIntent["destination"]
@@ -2847,9 +2865,7 @@ export class ReviewService {
       JSON.parse(await readFile(path.join(this.store.runDir(input.runId), "review.json"), "utf8"))
     )
 
-    if (currentReview.findings.some((finding) => finding.id === input.findingId)) {
-      throw new Error("Corrective reply currently requires the challenged finding to be withdrawn")
-    }
+    const currentFinding = currentReview.findings.find((finding) => finding.id === input.findingId)
 
     const priorPreparationEvent = [...events]
       .reverse()
@@ -2878,6 +2894,31 @@ export class ReviewService {
       throw new Error("Corrective reply cannot resolve the prior published finding action")
     }
 
+    const priorRenderEvent = [...events]
+      .reverse()
+      .find(
+        (event) =>
+          event.type === "step_succeeded" &&
+          event.stepId === "render_and_quality" &&
+          event.reviewRevision < input.reviewRevision
+      )
+
+    if (!priorRenderEvent?.payloadArtifactId) {
+      throw new Error("Corrective reply cannot resolve the prior finalized review")
+    }
+
+    const priorRender = await this.store.getArtifact<{ result: ReviewResult }>(
+      input.runId,
+      priorRenderEvent.payloadArtifactId
+    )
+    const priorFinding = priorRender.value.result.findings.find(
+      (finding) => finding.id === input.findingId
+    )
+
+    if (!priorFinding) {
+      throw new Error("Corrective reply cannot resolve the prior finalized finding")
+    }
+
     const remoteEvent = [...events]
       .reverse()
       .find(
@@ -2900,6 +2941,22 @@ export class ReviewService {
       throw new Error("Corrective reply prior result does not contain a remote comment ID")
     }
 
+    const correctionKind = currentFinding ? "corrected" : "withdrawn"
+    const correctedComment = currentFinding
+      ? serializeComment(renderFindingComment(currentFinding))
+      : undefined
+
+    if (correctedComment === priorAction.body) {
+      throw new Error("Challenge revalidation confirmed the published finding without changes")
+    }
+
+    const explanation = currentFinding
+      ? `Fresh independent revalidation after the recorded reviewer challenge keeps the finding but changes its published content. The corrected finding is:\n\n${correctedComment}`
+      : "Fresh independent revalidation after the recorded reviewer challenge no longer supports the original finding."
+    const currentFindingDigest = currentFinding
+      ? canonicalDigest.json("ev.corrected-finding.v1", currentFinding)
+      : undefined
+
     return prepareCorrectionIntent({
       destination: input.destination,
       headSha: input.headSha,
@@ -2912,10 +2969,13 @@ export class ReviewService {
         payloadDigest: priorAction.payloadDigest,
         remoteCommentId
       },
-      correctionKind: "withdrawn",
-      explanation:
-        "Fresh independent revalidation after the recorded reviewer challenge no longer supports the original finding.",
-      evidenceDigests: input.evidenceDigests
+      correctionKind,
+      explanation,
+      evidenceDigests: [
+        ...input.evidenceDigests,
+        priorRender.digest,
+        ...(currentFindingDigest ? [currentFindingDigest] : [])
+      ]
     })
   }
 

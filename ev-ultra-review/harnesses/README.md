@@ -49,6 +49,10 @@ Interactive publication uses the same semantic handoff in both harnesses. EV fir
 
 Automated publication uses the same capability packets and safety protocol, replacing the interactive approval with a digest-bound authorization from an owner-only policy outside the reviewed worktree. The policy and its separately stored pin must be loaded before host artifacts and revalidated on every continuation. Harness agents cannot synthesize or broaden that authority. Deployment still requires the host's real Bitbucket capability and a shared lease provider that passes EV's conformance contract.
 
+The same policy may instead be read from a separately pinned path at an exact protected-base Git ref. EV requires that resolved commit to equal the PR base SHA and revalidates the source binding on continuation.
+
+Host qualification is also symmetric. `prepare-host-qualification` creates the short-lived probe request; the installed harness invokes its own Jira, Bitbucket, identity-broker, and lease capabilities and returns a strict credential-free response; `submit-host-qualification` distinguishes synthetic contract readiness from non-production live qualification. It never grants production authorization.
+
 ## References
 
 - [Copilot custom agents](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli)

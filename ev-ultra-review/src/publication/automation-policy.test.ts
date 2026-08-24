@@ -1,12 +1,18 @@
+import { execFile } from "node:child_process"
 import { chmod, mkdtemp, mkdir, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { promisify } from "node:util"
 import { describe, expect, it } from "vitest"
 import {
+  assertAutomationPolicyContinuation,
   automationPolicyDigest,
   loadExplicitAutomationPolicy,
+  loadProtectedBaseAutomationPolicy,
   parseTrustedAutomationPolicy
 } from "./automation-policy.js"
+
+const execFileAsync = promisify(execFile)
 
 const policy = {
   schemaVersion: 1 as const,
@@ -89,5 +95,74 @@ describe("automation policy", () => {
         expectedActorUuid: "substituted-actor"
       })
     ).toThrow("self-consistent")
+  })
+
+  it("loads a policy from one exact protected-base commit and binds its locator", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-policy-git-"))
+
+    await execFileAsync("git", ["init", "-b", "main", root])
+    await execFileAsync("git", ["-C", root, "config", "user.email", "ev@example.test"])
+    await execFileAsync("git", ["-C", root, "config", "user.name", "EV Test"])
+    await mkdir(path.join(root, "config"))
+    await writeFile(path.join(root, "config", "automation.json"), JSON.stringify(policy))
+    await execFileAsync("git", ["-C", root, "add", "config/automation.json"])
+    await execFileAsync("git", ["-C", root, "commit", "-m", "policy"])
+
+    const loaded = await loadProtectedBaseAutomationPolicy({
+      repositoryRoot: root,
+      protectedBaseRef: "refs/heads/main",
+      policyPath: "config/automation.json",
+      pinnedDigest: automationPolicyDigest(policy)
+    })
+
+    expect(loaded).toMatchObject({
+      source: "protected_base_revision",
+      protectedBaseRef: "refs/heads/main",
+      protectedBasePolicyPath: "config/automation.json"
+    })
+    expect(loaded.protectedBaseSha).toMatch(/^[a-f0-9]{40,64}$/u)
+    expect(() => assertAutomationPolicyContinuation(loaded, loaded, "f".repeat(40))).toThrow(
+      "drifted"
+    )
+
+    await writeFile(
+      path.join(root, "config", "automation.json"),
+      JSON.stringify({ ...policy, expectedActorUuid: "changed" })
+    )
+    expect(
+      await loadProtectedBaseAutomationPolicy({
+        repositoryRoot: root,
+        protectedBaseRef: "refs/heads/main",
+        policyPath: "config/automation.json",
+        pinnedDigest: automationPolicyDigest(policy)
+      })
+    ).toMatchObject({ expectedActorUuid: "actor" })
+  })
+
+  it("fails closed when a continuation changes policy source, locator, base, or expiry", () => {
+    const loaded = {
+      ...policy,
+      source: "explicit_cli_path" as const,
+      canonicalPathDigest: "a".repeat(64),
+      policyDigest: automationPolicyDigest(policy)
+    }
+
+    expect(assertAutomationPolicyContinuation(loaded, loaded)).toEqual(loaded)
+    expect(() =>
+      assertAutomationPolicyContinuation(loaded, {
+        ...loaded,
+        canonicalPathDigest: "b".repeat(64)
+      })
+    ).toThrow("drifted")
+
+    const expiredInput = { ...policy, expiresAt: "2020-01-01T00:00:00.000Z" }
+    const expired = {
+      ...expiredInput,
+      source: "explicit_cli_path" as const,
+      canonicalPathDigest: "a".repeat(64),
+      policyDigest: automationPolicyDigest(expiredInput)
+    }
+
+    expect(() => assertAutomationPolicyContinuation(expired, expired)).toThrow("expired")
   })
 })

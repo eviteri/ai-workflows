@@ -54,4 +54,6 @@ For an explicit interactive publication request, follow the [publication handoff
 
 For an explicit operator-configured automated publication request, follow the [automated publication handoff contract](references/automated-publication.md). Load the separately pinned outside-worktree policy before host artifacts, never create or broaden authority on the user's behalf, and revalidate that policy for every continuation.
 
+When the user requests environment qualification, follow the [host qualification handoff](references/host-qualification.md). Probe only the installed host capabilities named by the response contract, keep credentials inside those capabilities, and report synthetic readiness separately from non-production live evidence.
+
 Do not bypass a blocked CLI operation by manually creating run files or composing a review that claims EV completed.
