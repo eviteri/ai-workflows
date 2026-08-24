@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { canonicalDigest } from "../security/canonical-digest.js"
+import { extractJiraKeys } from "../normalization/jira.js"
 
 const harnessSchema = z.enum(["copilot", "opencode"])
 const shaSchema = z.string().regex(/^[a-f0-9]{7,64}$/u)
@@ -13,6 +14,8 @@ const provenanceSchema = z
     capturedAt: z.iso.datetime()
   })
   .strict()
+
+export type HostArtifactProvenance = z.infer<typeof provenanceSchema>
 
 export const normalizedBitbucketPrSnapshotSchema = z
   .object({
@@ -73,21 +76,25 @@ export const bitbucketPrHostArtifactSchema = z
   })
   .strict()
 
+export const jiraIssuePayloadSchema = z
+  .object({
+    id: z.string().min(1),
+    key: z.string().regex(/^[A-Z][A-Z0-9]+-\d+$/u),
+    fields: z.record(z.string(), z.unknown()),
+    documentFormat: z.literal("adf"),
+    completeness: z.literal("complete")
+  })
+  .strict()
+
+export type JiraIssuePayload = z.infer<typeof jiraIssuePayloadSchema>
+
 export const jiraIssueHostArtifactSchema = z
   .object({
     schemaVersion: z.literal(1),
     capabilityId: z.literal("tracker.jira.issue.read"),
     operation: z.literal("issue.snapshot"),
     provenance: provenanceSchema,
-    payload: z
-      .object({
-        id: z.string().min(1),
-        key: z.string().regex(/^[A-Z][A-Z0-9]+-\d+$/u),
-        fields: z.record(z.string(), z.unknown()),
-        documentFormat: z.literal("adf"),
-        completeness: z.literal("complete")
-      })
-      .strict(),
+    payload: jiraIssuePayloadSchema,
     payloadDigest: digestSchema
   })
   .strict()
@@ -98,6 +105,10 @@ export const hostArtifactSchema = z.discriminatedUnion("capabilityId", [
 ])
 
 export type HostArtifact = z.infer<typeof hostArtifactSchema>
+
+export type BitbucketPrHostArtifact = z.infer<typeof bitbucketPrHostArtifactSchema>
+
+export type JiraIssueHostArtifact = z.infer<typeof jiraIssueHostArtifactSchema>
 
 export const hostArtifactPayloadDigest = (
   value: Pick<HostArtifact, "capabilityId" | "operation" | "payload">
@@ -122,7 +133,50 @@ export const parseHostArtifact = (value: unknown): HostArtifact => {
     if (snapshotDigest !== bitbucketSnapshotDigest(snapshot)) {
       throw new Error("Bitbucket snapshot digest mismatch")
     }
+
+    if (
+      JSON.stringify(artifact.payload.jiraKeys) !==
+      JSON.stringify(extractJiraKeys(artifact.payload.title))
+    ) {
+      throw new Error("Bitbucket title-derived Jira keys mismatch")
+    }
   }
 
   return artifact
+}
+
+export const createBitbucketPrHostArtifact = (
+  payload: NormalizedBitbucketPrSnapshot,
+  provenance: HostArtifactProvenance
+): BitbucketPrHostArtifact => {
+  const value = {
+    schemaVersion: 1 as const,
+    capabilityId: "scm.bitbucket.pr.read" as const,
+    operation: "pr.snapshot" as const,
+    provenance,
+    payload
+  }
+
+  return bitbucketPrHostArtifactSchema.parse({
+    ...value,
+    payloadDigest: hostArtifactPayloadDigest(value)
+  })
+}
+
+export const createJiraIssueHostArtifact = (
+  payload: JiraIssuePayload,
+  provenance: HostArtifactProvenance
+): JiraIssueHostArtifact => {
+  const value = {
+    schemaVersion: 1 as const,
+    capabilityId: "tracker.jira.issue.read" as const,
+    operation: "issue.snapshot" as const,
+    provenance,
+    payload: jiraIssuePayloadSchema.parse(payload)
+  }
+
+  return jiraIssueHostArtifactSchema.parse({
+    ...value,
+    payloadDigest: hostArtifactPayloadDigest(value)
+  })
 }

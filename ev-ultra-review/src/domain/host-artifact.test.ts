@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { normalizeBitbucketPrSnapshot } from "../normalization/bitbucket.js"
-import { hostArtifactPayloadDigest, parseHostArtifact } from "./host-artifact.js"
+import {
+  bitbucketSnapshotDigest,
+  createJiraIssueHostArtifact,
+  hostArtifactPayloadDigest,
+  parseHostArtifact
+} from "./host-artifact.js"
 
 const bitbucketArtifact = () => {
   const value = {
@@ -55,5 +60,41 @@ describe("host capability artifacts", () => {
     const artifact = bitbucketArtifact()
 
     expect(() => parseHostArtifact({ ...artifact, credential: "secret" })).toThrow()
+  })
+
+  it("rejects digest-valid Jira keys that were not derived from the PR title", () => {
+    const artifact = bitbucketArtifact()
+    const { snapshotDigest: _, ...snapshot } = artifact.payload
+    const changedSnapshot = { ...snapshot, jiraKeys: [] }
+    const payload = {
+      ...changedSnapshot,
+      snapshotDigest: bitbucketSnapshotDigest(changedSnapshot)
+    }
+    const changed = { ...artifact, payload }
+
+    expect(() =>
+      parseHostArtifact({ ...changed, payloadDigest: hostArtifactPayloadDigest(changed) })
+    ).toThrow("title-derived Jira keys mismatch")
+  })
+
+  it("creates a digest-bound Jira artifact without host credentials", () => {
+    const artifact = createJiraIssueHostArtifact(
+      {
+        id: "10001",
+        key: "PROJ-123",
+        fields: { description: { type: "doc", content: [] } },
+        documentFormat: "adf",
+        completeness: "complete"
+      },
+      {
+        harness: "opencode",
+        capabilityName: "existing-jira-skill",
+        invocationId: "jira-invocation-1",
+        capturedAt: "2026-08-23T12:00:00.000Z"
+      }
+    )
+
+    expect(parseHostArtifact(artifact)).toEqual(artifact)
+    expect(JSON.stringify(artifact)).not.toMatch(/token|password|credential/iu)
   })
 })

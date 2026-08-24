@@ -58,7 +58,30 @@ node bin/ev-ultra-review.mjs challenge <run-id> <finding-id> --statement "The ca
 
 The default `review` operation is read-only except for ignored local run artifacts under `.ev-ultra-review/runs/`. Working-tree analysis reads accepted immutable bytes and carries the documented non-atomic snapshot limitation. `.ev-ultra-review/**` is always excluded from scope, even without a `.gitignore`.
 
-Version 0.5 implements local review sources. The strict, digest-bound Jira/Bitbucket host-artifact schemas are exported and contract-tested, but their CLI ingestion flow is not implemented yet; remote PR review and Jira refresh therefore fail closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease. These operations never silently fall back to weaker local or interactive authority.
+Version 0.5 implements local sources plus read-only Bitbucket PR ingestion through strict host-artifact files. The active Copilot/OpenCode agent obtains credential-free results from its already-authenticated capabilities; EV normalizes, digest-binds, persists, and validates them. The local repository must contain the exact PR base/head commits, and its changed paths must match the complete Bitbucket diffstat. Jira refresh and remote publication still fail closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease.
+
+Prepare a complete result from an existing host capability without manually calculating a digest:
+
+```bash
+node bin/ev-ultra-review.mjs prepare-host-artifact \
+  --capability scm.bitbucket.pr.read \
+  --input /tmp/bitbucket-result.json \
+  --output /tmp/bitbucket-artifact.json \
+  --harness copilot \
+  --capability-name existing-bitbucket-skill \
+  --invocation-id invocation-123
+```
+
+Prepare one `tracker.jira.issue.read` artifact for every Jira key found in the PR title, then run:
+
+```bash
+node bin/ev-ultra-review.mjs review \
+  --bitbucket-pr workspace/repository#123 \
+  --bitbucket-artifact /tmp/bitbucket-artifact.json \
+  --jira-artifact /tmp/PROJ-123-artifact.json
+```
+
+`--jira-artifact` is repeatable. Missing, duplicate, unexpected, incomplete, credential-bearing, digest-modified, coordinate-mismatched, cross-harness, or non-open PR artifacts are rejected before analysis. Prepared output files are created with owner-only permissions and are never overwritten implicitly.
 
 ## Run artifacts
 

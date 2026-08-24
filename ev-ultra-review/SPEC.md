@@ -161,6 +161,8 @@ node bin/ev-ultra-review.mjs refresh-jira <run-id>
 node bin/ev-ultra-review.mjs publish <run-id>
 ```
 
+Remote read-only handoff uses explicit files rather than credentials or a host SDK. The harness first saves the strict credential-free payload returned by an already-installed capability. `prepare-host-artifact` normalizes that payload, binds provenance and canonical digests, and creates a new owner-readable file without overwriting an existing path. `review --bitbucket-pr` accepts exactly one `--bitbucket-artifact` and a repeatable `--jira-artifact`; every title-derived key must have exactly one Jira artifact from the same harness. The core also requires locally available base/head commits and exact changed-path parity with the complete Bitbucket diffstat before analyzing immutable local bytes.
+
 ### 7.3 Default behavior
 
 - `review` is read-only unless `--publish-mode interactive|automated` is explicitly selected.

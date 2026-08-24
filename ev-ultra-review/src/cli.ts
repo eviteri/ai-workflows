@@ -3,17 +3,27 @@ import path from "node:path"
 import { ReviewService } from "./orchestrator/orchestrator.js"
 import { JsonlRunStore } from "./persistence/jsonl-run-store.js"
 import { renderMarkdown, type ReviewResult } from "./review/renderer.js"
+import {
+  readBoundedJsonFile,
+  readBoundedTextFile,
+  writeHostArtifactFile
+} from "./sources/host-artifact-file.js"
+import { prepareHostArtifact, type HostCapabilityId } from "./sources/host-artifact-preparer.js"
 
 interface Parsed {
   command: string
   positional: string[]
-  flags: Map<string, string | true>
+  flags: Map<string, Array<string | true>>
 }
 
 const parse = (argv: string[]): Parsed => {
   const [command = "help", ...rest] = argv
   const positional: string[] = []
-  const flags = new Map<string, string | true>()
+  const flags = new Map<string, Array<string | true>>()
+
+  const addFlag = (name: string, value: string | true): void => {
+    flags.set(name, [...(flags.get(name) ?? []), value])
+  }
 
   for (let index = 0; index < rest.length; index += 1) {
     const item = rest[index]
@@ -26,12 +36,12 @@ const parse = (argv: string[]): Parsed => {
       const equal = item.indexOf("=")
 
       if (equal > 0) {
-        flags.set(item.slice(2, equal), item.slice(equal + 1))
+        addFlag(item.slice(2, equal), item.slice(equal + 1))
       } else if (rest[index + 1] && !rest[index + 1]?.startsWith("--")) {
-        flags.set(item.slice(2), rest[index + 1] as string)
+        addFlag(item.slice(2), rest[index + 1] as string)
         index += 1
       } else {
-        flags.set(item.slice(2), true)
+        addFlag(item.slice(2), true)
       }
     } else {
       positional.push(item)
@@ -42,18 +52,34 @@ const parse = (argv: string[]): Parsed => {
 }
 
 const stringFlag = (parsed: Parsed, name: string): string | undefined => {
-  const value = parsed.flags.get(name)
+  const values = parsed.flags.get(name) ?? []
+
+  if (values.length > 1) {
+    throw new Error(`--${name} may be supplied only once`)
+  }
+
+  const value = values[0]
 
   return typeof value === "string" ? value : undefined
 }
 
+const stringFlags = (parsed: Parsed, name: string): string[] =>
+  (parsed.flags.get(name) ?? []).map((value) => {
+    if (typeof value !== "string") {
+      throw new Error(`--${name} requires a path`)
+    }
+
+    return value
+  })
+
 const usage = (): string => `ev-ultra-review 0.5.0
 
 Usage:
+  ev-ultra-review prepare-host-artifact --capability <id> --input <file> --output <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
   ev-ultra-review review --working-tree
   ev-ultra-review review --range <base...head> [--jira KEY]
   ev-ultra-review review --branch <branch> --target <ref>
-  ev-ultra-review review --bitbucket-pr <workspace/repo#id>
+  ev-ultra-review review --bitbucket-pr <workspace/repo#id> --bitbucket-artifact <file> [--jira-artifact <file> ...]
   ev-ultra-review inspect <run-id> [--json]
   ev-ultra-review audit <run-id>
   ev-ultra-review resume <run-id>
@@ -73,6 +99,46 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     return
   }
 
+  if (parsed.command === "prepare-host-artifact") {
+    const capability = stringFlag(parsed, "capability")
+    const input = stringFlag(parsed, "input")
+    const output = stringFlag(parsed, "output")
+    const harness = stringFlag(parsed, "harness")
+    const capabilityName = stringFlag(parsed, "capability-name")
+    const invocationId = stringFlag(parsed, "invocation-id")
+    const capturedAt = stringFlag(parsed, "captured-at") ?? new Date().toISOString()
+
+    if (
+      !capability ||
+      !input ||
+      !output ||
+      !capabilityName ||
+      !invocationId ||
+      !["copilot", "opencode"].includes(harness ?? "") ||
+      !["scm.bitbucket.pr.read", "tracker.jira.issue.read"].includes(capability)
+    ) {
+      throw new Error(
+        "prepare-host-artifact requires a supported capability, input, output, harness, capability name, and invocation ID"
+      )
+    }
+
+    const artifact = prepareHostArtifact(
+      capability as HostCapabilityId,
+      await readBoundedJsonFile(input, cwd),
+      {
+        harness: harness as "copilot" | "opencode",
+        capabilityName,
+        invocationId,
+        capturedAt
+      }
+    )
+    const destination = await writeHostArtifactFile(output, artifact, cwd)
+
+    process.stdout.write(`Prepared ${artifact.capabilityId} host artifact: ${destination}\n`)
+
+    return
+  }
+
   if (parsed.command === "review") {
     const sources = [
       parsed.flags.has("working-tree"),
@@ -86,9 +152,26 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     }
 
     if (parsed.flags.has("bitbucket-pr")) {
-      throw new Error(
-        "Bitbucket review requires a qualified capability provider; configure it with skills doctor before review."
+      const coordinates = stringFlag(parsed, "bitbucket-pr")
+      const bitbucketFiles = stringFlags(parsed, "bitbucket-artifact")
+      const jiraFiles = stringFlags(parsed, "jira-artifact")
+
+      if (!coordinates || bitbucketFiles.length !== 1) {
+        throw new Error(
+          "Bitbucket review requires exactly one --bitbucket-artifact and workspace/repository#id coordinates"
+        )
+      }
+
+      const hostArtifacts = await Promise.all(
+        [...bitbucketFiles, ...jiraFiles].map((file) => readBoundedTextFile(file, cwd))
       )
+      const result = await service.reviewPullRequest({ coordinates, hostArtifacts })
+
+      process.stdout.write(
+        `${renderMarkdown(result)}\nRun artifacts: ${path.join(cwd, ".ev-ultra-review", "runs", result.runId)}\n`
+      )
+
+      return
     }
 
     const jira = stringFlag(parsed, "jira")

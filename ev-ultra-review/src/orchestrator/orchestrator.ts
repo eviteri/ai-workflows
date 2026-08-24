@@ -2,8 +2,18 @@ import { randomUUID } from "node:crypto"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
 import { decideJiraTitle } from "../normalization/jira.js"
+import {
+  normalizeJiraIssue,
+  type AdfNode,
+  type NormalizedJiraIssue
+} from "../normalization/jira.js"
 import { LocalGitSource, type LocalSource } from "../sources/local-git.js"
+import {
+  parseBitbucketPrCoordinates,
+  validatePullRequestHostArtifacts
+} from "../sources/bitbucket-pr.js"
 import { loadConfig } from "../config.js"
+import { parseHostArtifact, type HostArtifact } from "../domain/host-artifact.js"
 import type { NewRunEvent } from "../domain/events.js"
 import { STAGES, type StageId } from "../domain/workflow.js"
 import { JsonlRunStore } from "../persistence/jsonl-run-store.js"
@@ -15,6 +25,31 @@ import { resolveDimensionPlan } from "../review/policies/index.js"
 import { analyzeSnapshot } from "../review/candidate-analyzer.js"
 import { verifyCandidates } from "../review/finding-verifier.js"
 import { renderMarkdown, type ReviewResult } from "../review/renderer.js"
+
+interface PreparedReview {
+  title: string
+  collectSnapshot: () => ReturnType<LocalGitSource["collect"]>
+  sourceLabel: (snapshot: Awaited<ReturnType<LocalGitSource["collect"]>>) => string
+  explicitJiraKeys: string[]
+  jiraIssues: NormalizedJiraIssue[]
+  hostArtifacts: HostArtifact[]
+}
+
+const parseHostArtifactInput = (value: unknown): HostArtifact => {
+  if (typeof value !== "string") {
+    return parseHostArtifact(value)
+  }
+
+  try {
+    return parseHostArtifact(JSON.parse(value))
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error("Host artifact is not valid JSON")
+    }
+
+    throw error
+  }
+}
 
 export class ReviewService {
   readonly store: JsonlRunStore
@@ -30,7 +65,100 @@ export class ReviewService {
     source: LocalSource,
     options: { runId?: string; jiraKeys?: string[] } = {}
   ): Promise<ReviewResult> {
-    const runId = options.runId ?? randomUUID()
+    return this.review({
+      ...(options.runId ? { runId: options.runId } : {}),
+      sourcePlan: { kind: "local", source, explicitJiraKeys: options.jiraKeys ?? [] },
+      prepare: () => ({
+        title: "",
+        collectSnapshot: () => this.git.collect(this.repositoryRoot, source),
+        sourceLabel: () =>
+          source.kind === "working_tree"
+            ? "working tree"
+            : source.kind === "range"
+              ? source.range
+              : `${source.target}...${source.branch}`,
+        explicitJiraKeys: options.jiraKeys ?? [],
+        jiraIssues: [],
+        hostArtifacts: []
+      })
+    })
+  }
+
+  async reviewPullRequest(input: {
+    coordinates: string
+    hostArtifacts: unknown[]
+    runId?: string
+  }): Promise<ReviewResult> {
+    const coordinates = parseBitbucketPrCoordinates(input.coordinates)
+
+    return this.review({
+      ...(input.runId ? { runId: input.runId } : {}),
+      sourcePlan: { kind: "bitbucket_pr", coordinates },
+      prepare: () => {
+        const hostArtifacts = input.hostArtifacts.map(parseHostArtifactInput)
+        const accepted = validatePullRequestHostArtifacts(coordinates, hostArtifacts)
+        const jiraIssues = accepted.jira.map((artifact) =>
+          normalizeJiraIssue(
+            artifact.payload.key,
+            artifact.payload.id,
+            artifact.payload.fields as Record<string, AdfNode>
+          )
+        )
+        const ambiguous = jiraIssues.filter((issue) => issue.ambiguities.length)
+
+        if (ambiguous.length) {
+          throw new Error(
+            `Ambiguous Jira acceptance criteria require authoritative refresh: ${ambiguous.map((issue) => issue.issueKey).join(", ")}`
+          )
+        }
+
+        const pr = accepted.bitbucket.payload
+        const source: LocalSource = { kind: "range", range: `${pr.baseSha}...${pr.headSha}` }
+
+        return {
+          title: pr.title,
+          collectSnapshot: async () => {
+            const snapshot = await this.git.collect(this.repositoryRoot, source)
+            const expectedPaths = pr.diffstat.map((item) => item.path).sort()
+            const actualPaths = [...snapshot.changedPaths].sort()
+
+            if (snapshot.baseSha !== pr.baseSha || snapshot.headSha !== pr.headSha) {
+              throw new Error("Local Git commits do not match the Bitbucket PR snapshot")
+            }
+
+            if (JSON.stringify(actualPaths) !== JSON.stringify(expectedPaths)) {
+              throw new Error("Local Git changed paths do not match complete Bitbucket diffstat")
+            }
+
+            return {
+              ...snapshot,
+              scopeDigest: canonicalDigest.json(
+                "ev.pr-scope.v1",
+                {
+                  localScopeDigest: snapshot.scopeDigest,
+                  bitbucketSnapshotDigest: pr.snapshotDigest,
+                  jiraArtifactDigests: jiraIssues.map((issue) => issue.artifactDigest)
+                },
+                "ev.scope.v1"
+              )
+            }
+          },
+          sourceLabel: () =>
+            `Bitbucket PR ${coordinates.workspace}/${coordinates.repository}#${coordinates.prId}`,
+          explicitJiraKeys: [],
+          jiraIssues,
+          hostArtifacts
+        }
+      }
+    })
+  }
+
+  private async review(input: {
+    runId?: string
+    sourcePlan: unknown
+    prepare: () => PreparedReview | Promise<PreparedReview>
+  }): Promise<ReviewResult> {
+    const runId = input.runId ?? randomUUID()
     const config = await loadConfig(this.repositoryRoot)
     const fencingToken = randomUUID()
     const logger = new OperationalLogger(this.store.runDir(runId))
@@ -57,8 +185,7 @@ export class ReviewService {
     }
 
     const bootstrap = await this.store.putArtifact(runId, "bootstrap-plan", {
-      source,
-      jiraKeys: options.jiraKeys ?? []
+      source: input.sourcePlan
     })
 
     await append({
@@ -69,7 +196,8 @@ export class ReviewService {
       payloadArtifactId: bootstrap.artifactId,
       payloadDigest: bootstrap.digest
     })
-    const title = decideJiraTitle("")
+    const prepared = await input.prepare()
+    const title = decideJiraTitle(prepared.title)
     const titleArtifact = await this.store.putArtifact(runId, "jira-title-decision", title)
 
     await append({
@@ -80,10 +208,21 @@ export class ReviewService {
       payloadArtifactId: titleArtifact.artifactId,
       payloadDigest: titleArtifact.digest
     })
+    const hostArtifactRecords = await Promise.all(
+      prepared.hostArtifacts.map((artifact) =>
+        this.store.putArtifact(runId, "host-artifact", artifact)
+      )
+    )
+    const jiraIssueRecords = await Promise.all(
+      prepared.jiraIssues.map((issue) => this.store.putArtifact(runId, "jira-issue", issue))
+    )
     const plan = await this.store.putArtifact(runId, "run-plan", {
       stages: STAGES,
       titleDecisionDigest: title.decisionDigest,
-      feedback: config.feedback
+      feedback: config.feedback,
+      requiredJiraKeys: [...title.detectedKeys, ...prepared.explicitJiraKeys],
+      hostArtifactIds: hostArtifactRecords.map((artifact) => artifact.artifactId),
+      jiraIssueArtifactIds: jiraIssueRecords.map((artifact) => artifact.artifactId)
     })
 
     await append({
@@ -94,29 +233,38 @@ export class ReviewService {
       payloadArtifactId: plan.artifactId,
       payloadDigest: plan.digest
     })
-    const snapshot = await this.git.collect(this.repositoryRoot, source)
+    const snapshot = await prepared.collectSnapshot()
     const stage1 = await this.stage(runId, append, "preflight_scope", {
       scopeDigest: snapshot.scopeDigest,
       headSha: snapshot.headSha,
       ...(snapshot.baseSha ? { baseSha: snapshot.baseSha } : {}),
       exclusions: [".ev-ultra-review/**"],
-      source: snapshot.source
+      source: input.sourcePlan
     })
     const profile = profileRepository(snapshot)
+    const jiraAcquisition = prepared.jiraIssues.length
+      ? {
+          applicability: "required",
+          keys: prepared.jiraIssues.map((issue) => issue.issueKey),
+          status: "accepted",
+          artifactIds: jiraIssueRecords.map((artifact) => artifact.artifactId)
+        }
+      : prepared.explicitJiraKeys.length
+        ? {
+            applicability: "required",
+            keys: prepared.explicitJiraKeys,
+            status: "blocked",
+            reason: "No qualified Jira host artifacts were supplied for this local run."
+          }
+        : { applicability: "not_applicable", reason: "No Jira context was required." }
     const stage2 = await this.stage(runId, append, "acquire_and_profile", {
       snapshot,
       profile,
-      jira: options.jiraKeys?.length
-        ? {
-            applicability: "required",
-            keys: options.jiraKeys,
-            status: "blocked",
-            reason: "No qualified Jira provider configured for this local run."
-          }
-        : { applicability: "not_applicable", reason: "No Jira context supplied for non-PR source." }
+      hostArtifactIds: hostArtifactRecords.map((artifact) => artifact.artifactId),
+      jira: jiraAcquisition
     })
 
-    if (options.jiraKeys?.length) {
+    if (prepared.explicitJiraKeys.length) {
       throw new Error(`Run ${runId} blocked: explicit Jira context requires a qualified provider`)
     }
 
@@ -143,6 +291,16 @@ export class ReviewService {
     const stage4 = await this.stage(runId, append, "analyze", { analysis, dimensionResults })
     const dispositions = verifyCandidates(analysis.candidates, analysis.evidence)
     const findings = dispositions.flatMap((item) => (item.finding ? [item.finding] : []))
+    const jiraCriterionCoverage = prepared.jiraIssues.flatMap((issue) =>
+      issue.criteria.map((criterion) => ({
+        issueKey: issue.issueKey,
+        criterionId: criterion.criterionId,
+        criterionDigest: criterion.criterionDigest,
+        status: "not_verified",
+        reason:
+          "The criterion was supplied as immutable intent context, but deterministic rule analysis did not prove product-level satisfaction."
+      }))
+    )
     const stage5 = await this.stage(runId, append, "verify_and_check", {
       dispositions,
       checks: [],
@@ -152,26 +310,37 @@ export class ReviewService {
         failedInvariantIds: ["isolated_verifier", "proof_sufficient"],
         reason: "No independent complete blocker proof was produced."
       })),
-      jiraCriterionCoverage: []
+      jiraCriterionCoverage
     })
     const stage6 = await this.stage(runId, append, "reconcile", {
       findings,
       dismissed: dispositions.filter((item) => item.state !== "verified"),
       duplicateGroups: []
     })
-    const limitations = [snapshot.limitation].filter((item): item is string => Boolean(item))
+    const limitations = [
+      snapshot.limitation,
+      ...(jiraCriterionCoverage.length
+        ? [
+            `${jiraCriterionCoverage.length} Jira acceptance criterion/criteria remain not_verified; remote publication is prohibited.`
+          ]
+        : [])
+    ].filter((item): item is string => Boolean(item))
+    const intent = prepared.jiraIssues.length
+      ? prepared.jiraIssues
+          .map((issue) => {
+            const criteria = issue.criteria.map((criterion) => criterion.normalizedText).join("; ")
+
+            return `${issue.issueKey}: ${criteria || "No deterministic acceptance criteria found"}`
+          })
+          .join(" | ")
+      : "No Jira context supplied"
     const resultBase = {
       runId,
-      source:
-        source.kind === "working_tree"
-          ? "working tree"
-          : source.kind === "range"
-            ? source.range
-            : `${source.target}...${source.branch}`,
+      source: prepared.sourceLabel(snapshot),
       scopeDigest: snapshot.scopeDigest,
       ...(snapshot.baseSha ? { baseSha: snapshot.baseSha } : {}),
       headSha: snapshot.headSha,
-      intent: "No Jira context supplied",
+      intent,
       findings,
       checks: [],
       coverage: {
