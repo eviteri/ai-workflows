@@ -19,5 +19,5 @@
     "types": ["node", "vitest/globals"]
   },
   "include": ["src/**/*.ts", "harnesses/**/*.ts", "eslint.config.mjs"],
-  "exclude": ["dist", "node_modules", ".ev-ultra-review", "harnesses/**/package/**"]
+  "exclude": ["dist", "node_modules", ".ev-ultra-review"]
 }

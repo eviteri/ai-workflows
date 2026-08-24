@@ -8,8 +8,9 @@ EV is an add-on for an engineer's existing GitHub Copilot CLI or OpenCode instal
 
 Agent roles are semantically aligned but their Markdown files are intentionally host-specific:
 
-- Copilot uses `*.agent.md` files and Copilot frontmatter.
-- OpenCode uses `*.md` files and OpenCode `mode`, `steps`, and permission frontmatter.
+- `harnesses/copilot/agents/` uses `*.agent.md` files and Copilot frontmatter.
+- `harnesses/opencode/agents/` uses `*.md` files and OpenCode `mode`, `steps`, and permission frontmatter.
+- `harnesses/opencode/commands/` contains OpenCode-only convenience commands.
 
 Both generated packages have the same conceptual top-level layout:
 

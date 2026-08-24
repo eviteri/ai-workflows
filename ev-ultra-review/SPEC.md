@@ -286,13 +286,11 @@ ev-ultra-review/
 │   ├── README.md
 │   ├── copilot/
 │   │   ├── install.mjs
-│   │   └── package/
-│   │       └── agents/*.agent.md
+│   │   └── agents/*.agent.md
 │   └── opencode/
 │       ├── install.mjs
-│       └── package/
-│           ├── agents/*.md
-│           └── commands/ev-review.md
+│       ├── agents/*.md
+│       └── commands/ev-review.md
 └── README.md
 ```
 

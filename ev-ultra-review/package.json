@@ -16,7 +16,6 @@
     "shared",
     "harnesses",
     "!harnesses/**/*.test.ts",
-    "!harnesses/**/package/**",
     ".env.example",
     "README.md",
     "LICENSE"
