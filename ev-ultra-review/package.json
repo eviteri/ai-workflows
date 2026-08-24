@@ -31,7 +31,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build": "node esbuild.config.mjs",
-    "test": "npm run build && vitest run",
+    "test": "npm run build && vitest run --maxWorkers=4",
     "eval": "npm run build && node bin/ev-ultra-review.mjs eval",
     "qualify": "npm run eval && vitest run src/domain/workflow.test.ts src/orchestrator/reducer.test.ts src/domain/worker-artifact.test.ts",
     "pack": "npm run build && npm pack --dry-run --cache .ev-ultra-review/npm-cache",

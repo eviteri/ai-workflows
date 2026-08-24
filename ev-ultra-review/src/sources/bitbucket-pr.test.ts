@@ -4,7 +4,11 @@ import {
   createJiraIssueHostArtifact
 } from "../domain/host-artifact.js"
 import { normalizeBitbucketPrSnapshot } from "../normalization/bitbucket.js"
-import { parseBitbucketPrCoordinates, validatePullRequestHostArtifacts } from "./bitbucket-pr.js"
+import {
+  parseBitbucketPrCoordinates,
+  validateLocalJiraHostArtifacts,
+  validatePullRequestHostArtifacts
+} from "./bitbucket-pr.js"
 
 const provenance = (harness: "copilot" | "opencode") => ({
   harness,
@@ -65,5 +69,45 @@ describe("Bitbucket PR host artifact transaction", () => {
         { ...jira, provenance: provenance("opencode") }
       ])
     ).toThrow("active harness")
+  })
+})
+
+describe("local Jira host artifact transaction", () => {
+  it("accepts exact explicit keys in requested order", () => {
+    const second = createJiraIssueHostArtifact(
+      {
+        id: "10002",
+        key: "PROJ-2",
+        fields: {},
+        documentFormat: "adf",
+        completeness: "complete"
+      },
+      provenance("copilot")
+    )
+    const accepted = validateLocalJiraHostArtifacts(["proj-2", "PROJ-123"], [jira, second])
+
+    expect(accepted.jira.map((artifact) => artifact.payload.key)).toEqual(["PROJ-2", "PROJ-123"])
+    expect(accepted.harness).toBe("copilot")
+  })
+
+  it("rejects missing, unexpected, and cross-harness Jira artifacts", () => {
+    expect(() => validateLocalJiraHostArtifacts(["PROJ-123", "PROJ-2"], [jira])).toThrow(
+      "missing=PROJ-2"
+    )
+    expect(() => validateLocalJiraHostArtifacts(["PROJ-2"], [jira])).toThrow("unexpected=PROJ-123")
+    const second = createJiraIssueHostArtifact(
+      {
+        id: "10002",
+        key: "PROJ-2",
+        fields: {},
+        documentFormat: "adf",
+        completeness: "complete"
+      },
+      provenance("opencode")
+    )
+
+    expect(() => validateLocalJiraHostArtifacts(["PROJ-123", "PROJ-2"], [jira, second])).toThrow(
+      "active harness"
+    )
   })
 })

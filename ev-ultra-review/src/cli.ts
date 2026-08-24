@@ -68,7 +68,7 @@ const stringFlag = (parsed: Parsed, name: string): string | undefined => {
 const stringFlags = (parsed: Parsed, name: string): string[] =>
   (parsed.flags.get(name) ?? []).map((value) => {
     if (typeof value !== "string") {
-      throw new Error(`--${name} requires a path`)
+      throw new Error(`--${name} requires a value`)
     }
 
     return value
@@ -80,8 +80,9 @@ Usage:
   ev-ultra-review prepare-host-artifact --capability <id> --input <file> --output <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
   ev-ultra-review eval
   ev-ultra-review review --working-tree
-  ev-ultra-review review --range <base...head> [--jira KEY]
+  ev-ultra-review review --range <base...head>
   ev-ultra-review review --branch <branch> --target <ref>
+  ev-ultra-review review <--working-tree|--range <base...head>|--branch <branch> --target <ref>> --jira <KEY> [--jira <KEY> ...] --jira-artifact <file> [--jira-artifact <file> ...] --prepare
   ev-ultra-review review --bitbucket-pr <workspace/repo#id> --bitbucket-artifact <file> [--jira-artifact <file> ...]
   ev-ultra-review review --bitbucket-pr <workspace/repo#id> --bitbucket-artifact <file> [--jira-artifact <file> ...] --prepare
   ev-ultra-review submit-analysis <run-id> --artifact <file>
@@ -205,17 +206,15 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       return
     }
 
-    const jira = stringFlag(parsed, "jira")
-    const options = jira ? { jiraKeys: [jira] } : {}
-    let result: ReviewResult
+    const jiraKeys = stringFlags(parsed, "jira")
+    const jiraFiles = stringFlags(parsed, "jira-artifact")
+    const hostArtifacts = await Promise.all(jiraFiles.map((file) => readBoundedTextFile(file, cwd)))
+    let source: Parameters<ReviewService["reviewLocal"]>[0]
 
     if (parsed.flags.has("working-tree")) {
-      result = await service.reviewLocal({ kind: "working_tree" }, options)
+      source = { kind: "working_tree" }
     } else if (stringFlag(parsed, "range")) {
-      result = await service.reviewLocal(
-        { kind: "range", range: stringFlag(parsed, "range") as string },
-        options
-      )
+      source = { kind: "range", range: stringFlag(parsed, "range") as string }
     } else {
       const branch = stringFlag(parsed, "branch")
       const target = stringFlag(parsed, "target")
@@ -224,8 +223,36 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
         throw new Error("--branch requires --target")
       }
 
-      result = await service.reviewLocal({ kind: "branch", branch, target }, options)
+      source = { kind: "branch", branch, target }
     }
+
+    if (jiraFiles.length && !jiraKeys.length) {
+      throw new Error("Local --jira-artifact requires at least one explicit --jira key")
+    }
+
+    if (jiraKeys.length && !parsed.flags.has("prepare")) {
+      throw new Error("Local Jira review requires --jira-artifact for every key and --prepare")
+    }
+
+    if (parsed.flags.has("prepare")) {
+      if (!jiraKeys.length || !jiraFiles.length) {
+        throw new Error("Local --prepare requires explicit --jira keys and Jira host artifacts")
+      }
+
+      const prepared = await service.reviewLocal(source, {
+        jiraKeys,
+        hostArtifacts,
+        workerMode: "harness"
+      })
+
+      process.stdout.write(
+        `Analysis packet prepared: ${prepared.analysisPacketPath}\nRun ID: ${prepared.runId}\nPacket digest: ${prepared.packetDigest}\n`
+      )
+
+      return
+    }
+
+    const result: ReviewResult = await service.reviewLocal(source)
 
     process.stdout.write(
       `${renderMarkdown(result)}\nRun artifacts: ${path.join(cwd, ".ev-ultra-review", "runs", result.runId)}\n`

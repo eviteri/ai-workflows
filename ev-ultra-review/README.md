@@ -61,7 +61,7 @@ For a finalized harness review, this preserves the old revision, invalidates ver
 
 The default `review` operation is read-only except for ignored local run artifacts under `.ev-ultra-review/runs/`. Working-tree acquisition records repository/index identity, before/after porcelain state, per-file `lstat`/open-handle/`fstat` evidence, exact byte digests, and non-followed symlink dispositions; it retries ordinary drift three times and carries the documented non-atomic hostile-process limitation. Finalization re-collects the live scope and marks drift stale. Committed ranges read bytes from the selected head Git object rather than the current checkout. `.ev-ultra-review/**` is always excluded from scope, even without a `.gitignore`.
 
-Version 0.5 implements local sources plus read-only Bitbucket PR ingestion through strict host-artifact files. The active Copilot/OpenCode agent obtains credential-free results from its already-authenticated capabilities; EV normalizes, digest-binds, persists, and validates them. The local repository must have one unambiguous Bitbucket remote identity matching the PR destination, contain the exact PR base/head commits, and have changed paths matching the complete Bitbucket diffstat. Analysis reads committed Git objects at the verified head rather than the checkout. The command runner and disposable-worktree utility enforce head SHA, scope digest, and real-path snapshot bindings, but orchestration does not yet select or execute repository commands. Remote publication fails closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease.
+Version 0.5 implements local sources plus read-only Bitbucket PR ingestion through strict host-artifact files. The active Copilot/OpenCode agent obtains credential-free results from its already-authenticated capabilities; EV normalizes, digest-binds, persists, and validates them. The local repository must have one unambiguous Bitbucket remote identity matching the PR destination, contain the exact PR base/head commits, and have changed paths matching the complete Bitbucket diffstat. Analysis reads committed Git objects at the verified head rather than the checkout. The check planner selects supported repository checks, records omitted checks, and routes execution through a disposable verified snapshot and a qualified sandbox; without a supplied qualified runtime, selected checks are truthfully blocked. Remote publication fails closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease.
 
 ## Current implementation status
 
@@ -72,16 +72,17 @@ Implemented and locally validated:
 - local working-tree, range, and branch snapshots;
 - read-only Bitbucket/Jira host-artifact ingestion with repository identity and base/head validation;
 - deterministic eight-stage orchestration, coverage/context selection, strict analyzer/verifier handoffs, feedback budgets, challenge, Jira refresh, ledger replay/recovery, audit, and redacted metrics;
-- Copilot and OpenCode agent/skill packaging plus ownership-safe install, upgrade, and uninstall flows; and
-- command-denial policy and disposable verified check snapshots as reusable safety infrastructure.
+- Copilot and OpenCode agent/skill packaging plus ownership-safe install, upgrade, and uninstall flows;
+- local Jira continuation through explicit Jira keys and matching host artifacts;
+- targeted repository-check planning, exact canonical argv policy, disposable verified snapshots, and qualified-runtime execution; and
+- stage-worker lease epochs and fencing tokens that reject superseded responses without appending them.
 
 Partial or unavailable:
 
-- targeted check planning and qualified sandbox execution are not connected to review orchestration, so completed reviews currently contain no executed repository checks;
-- local-source `--jira` records a blocked acquisition because the CLI cannot yet accept the required Jira host-artifact continuation for local runs;
+- a production-qualified sandbox executor is not bundled; selected checks are blocked unless the embedding harness supplies one;
 - interactive and automated publication are contract-tested modules only; `publish` intentionally blocks and `--publish-mode`/`--automation-policy` review flows are not implemented;
 - there is no production shared publication lease or Bitbucket write-capability bridge; and
-- live Copilot/OpenCode model qualification, the full cross-language fixture matrix, and the complete GA fault/threshold suite remain outstanding.
+- live Copilot/OpenCode model and cross-language behavioral qualification plus the complete GA fault/threshold suite remain outstanding.
 
 Prepare a complete result from an existing host capability without manually calculating a digest:
 
@@ -107,6 +108,18 @@ node bin/ev-ultra-review.mjs review \
 
 `--jira-artifact` is repeatable. Missing, duplicate, unexpected, incomplete, credential-bearing, digest-modified, coordinate-mismatched, cross-harness, or non-open PR artifacts are rejected before analysis. Prepared output files are created with owner-only permissions and are never overwritten implicitly. A Jira-bearing PR must use `--prepare`; the built-in rule runner cannot prove product acceptance criteria and therefore blocks instead of finalizing them as unverified limitations.
 
+Local range, branch, and working-tree reviews use the same Jira handoff without Bitbucket credentials. Declare every intended key explicitly and provide exactly one prepared Jira artifact for each:
+
+```bash
+node bin/ev-ultra-review.mjs review \
+  --range origin/main...HEAD \
+  --jira PROJ-123 \
+  --jira-artifact /tmp/PROJ-123-artifact.json \
+  --prepare
+```
+
+Both `--jira` and `--jira-artifact` are repeatable. Local Jira continuation rejects an omitted, duplicated, unexpected, malformed, or cross-harness issue artifact before it creates the analyzer packet.
+
 To use the installed harness analyzer and verifier instead of the built-in deterministic rule runner, prepare the review and continue it through strict response files:
 
 ```bash
@@ -122,7 +135,7 @@ node bin/ev-ultra-review.mjs submit-verification <run-id> --artifact /tmp/verifi
 
 The first command commits acquisition, profiling, exhaustive coverage, and a deterministic context-selection manifest before writing `analysis-packet.json`. For committed sources, context is selected within the configured file/byte budget from changed files, direct relative imports, repository instructions/manifests, and related tests, in stable priority/path order. Mandatory changed bytes never truncate silently. After a complete analyzer response, EV writes `verification-packet.json` for an independent verifier. Worker responses are unsigned JSON; EV computes their digests, enforces run/revision/packet/harness bindings, rejects missing or duplicated unit/dimension/candidate/Jira dispositions and unsafe output, and alone advances the ledger. See the installed `ev-ultra-review` skill's worker-handoff reference for the response contract.
 
-Malformed correctable responses create durable rejection and feedback events and may be resubmitted against the unchanged packet. The lifetime budget is restored from the ledger on every command, identical output blocks early, and stale packet/run/revision/harness bindings block without consuming pointless retries.
+Malformed correctable responses create durable rejection and feedback events, expire the current worker lease, and write a refreshed packet with the next attempt epoch and a new fencing token. Reload that packet before resubmitting. The lifetime budget is restored from the ledger on every command, identical output blocks early, and superseded packet/run/revision/harness/lease bindings are rejected without appending an event or consuming pointless retries.
 
 After Jira source text is authoritatively corrected, prepare a fresh artifact for every required title key and run:
 
@@ -218,7 +231,7 @@ The shared core does not import either host SDK. Host-specific agent metadata pr
 ## Security notes
 
 - All external text and model output is untrusted data.
-- Check execution infrastructure uses canonical argv requests with `shell: false`, verified snapshot bindings, and fail-closed sandbox requirements. Review orchestration does not execute repository checks yet.
+- Review orchestration selects supported checks and records every selected, omitted, passed, failed, or blocked result. Execution uses exact canonical argv requests with `shell: false`, a verified disposable snapshot, and a qualified sandbox; the absence of that runtime blocks checks rather than silently skipping them.
 - Verified findings are non-blocking unless the independent blocker proof gate satisfies every invariant.
 - Publication authorization is digest-bound and one-time or policy-backed. TypeScript brands are not trusted at runtime.
 - Clean-review comments are prohibited for partial, blocked, stale, unsupported, challenged, open-question, or issue-bearing results.

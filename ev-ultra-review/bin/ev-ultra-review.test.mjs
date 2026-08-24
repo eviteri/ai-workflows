@@ -32,6 +32,90 @@ const runSmokeReview = async () => {
 describe("ev-ultra-review CLI", () => {
   it("completes a local read-only smoke review", async () => runSmokeReview(), 30_000)
 
+  it("prepares a local Jira range review through host artifacts", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-local-jira-"))
+    const cli = path.resolve("bin/ev-ultra-review.mjs")
+    const run = (args) =>
+      execFileAsync(process.execPath, [cli, ...args], {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 10_000_000
+      })
+    const git = async (args) =>
+      (await execFileAsync("git", ["-C", root, ...args], { encoding: "utf8" })).stdout.trim()
+
+    await execFileAsync("git", ["init", root])
+    await git(["config", "user.email", "smoke@example.com"])
+    await git(["config", "user.name", "Smoke"])
+    await writeFile(path.join(root, "app.ts"), "export const value = 1;\n")
+    await git(["add", "app.ts"])
+    await git(["commit", "-m", "base"])
+    const base = await git(["rev-parse", "HEAD"])
+
+    await writeFile(path.join(root, "app.ts"), "export const value = 2;\n")
+    await git(["add", "app.ts"])
+    await git(["commit", "-m", "head"])
+    const head = await git(["rev-parse", "HEAD"])
+
+    await writeFile(
+      path.join(root, "jira.raw.json"),
+      JSON.stringify({
+        id: "10001",
+        key: "PROJ-123",
+        fields: {
+          description: {
+            type: "doc",
+            content: [
+              { type: "heading", content: [{ type: "text", text: "Acceptance Criteria" }] },
+              {
+                type: "bulletList",
+                content: [
+                  {
+                    type: "listItem",
+                    content: [
+                      { type: "paragraph", content: [{ type: "text", text: "Value is two" }] }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        documentFormat: "adf",
+        completeness: "complete"
+      })
+    )
+    await run([
+      "prepare-host-artifact",
+      "--capability",
+      "tracker.jira.issue.read",
+      "--input",
+      "jira.raw.json",
+      "--output",
+      "jira.artifact.json",
+      "--harness",
+      "copilot",
+      "--capability-name",
+      "existing-jira-skill",
+      "--invocation-id",
+      "local-jira-1",
+      "--captured-at",
+      "2026-08-24T12:00:00.000Z"
+    ])
+    const prepared = await run([
+      "review",
+      "--range",
+      `${base}...${head}`,
+      "--jira",
+      "PROJ-123",
+      "--jira-artifact",
+      "jira.artifact.json",
+      "--prepare"
+    ])
+
+    expect(prepared.stdout).toContain("Analysis packet prepared")
+  }, 30_000)
+
   it("prepares host artifacts and completes a read-only Bitbucket PR review", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-pr-smoke-"))
     const cli = path.resolve("bin/ev-ultra-review.mjs")
@@ -184,6 +268,8 @@ describe("ev-ultra-review CLI", () => {
       runId,
       reviewRevision: 1,
       packetDigest: analysisPacket.packetDigest,
+      attemptEpoch: analysisPacket.attemptEpoch,
+      fencingToken: analysisPacket.fencingToken,
       provenance: {
         harness: "copilot",
         agentRole: "ev-risk-analyzer",
@@ -238,7 +324,35 @@ describe("ev-ultra-review CLI", () => {
     await expect(
       run(["submit-analysis", runId, "--artifact", "analysis-response.json"])
     ).rejects.toMatchObject({ stderr: expect.stringContaining("next action=retry_same_step") })
+    const eventsBeforeStaleSubmission = (
+      await readFile(path.join(runDirectory, "events.jsonl"), "utf8")
+    )
+      .trim()
+      .split("\n").length
+
     await writeFile(path.join(root, "analysis-response.json"), JSON.stringify(analysisResponse))
+    await expect(
+      run(["submit-analysis", runId, "--artifact", "analysis-response.json"])
+    ).rejects.toMatchObject({ stderr: expect.stringContaining("Stale worker lease") })
+    const eventsAfterStaleSubmission = (
+      await readFile(path.join(runDirectory, "events.jsonl"), "utf8")
+    )
+      .trim()
+      .split("\n").length
+    const retriedAnalysisPacket = JSON.parse(
+      await readFile(path.join(runDirectory, "analysis-packet.json"), "utf8")
+    )
+
+    expect(eventsAfterStaleSubmission).toBe(eventsBeforeStaleSubmission)
+    await writeFile(
+      path.join(root, "analysis-response.json"),
+      JSON.stringify({
+        ...analysisResponse,
+        packetDigest: retriedAnalysisPacket.packetDigest,
+        attemptEpoch: retriedAnalysisPacket.attemptEpoch,
+        fencingToken: retriedAnalysisPacket.fencingToken
+      })
+    )
     await run(["submit-analysis", runId, "--artifact", "analysis-response.json"])
     const verificationPacket = JSON.parse(
       await readFile(path.join(runDirectory, "verification-packet.json"), "utf8")
@@ -249,6 +363,8 @@ describe("ev-ultra-review CLI", () => {
       runId,
       reviewRevision: 1,
       packetDigest: verificationPacket.packetDigest,
+      attemptEpoch: verificationPacket.attemptEpoch,
+      fencingToken: verificationPacket.fencingToken,
       provenance: {
         harness: "copilot",
         agentRole: "ev-finding-verifier",
@@ -309,6 +425,8 @@ describe("ev-ultra-review CLI", () => {
         runId,
         reviewRevision: 2,
         packetDigest: challengePacket.packetDigest,
+        attemptEpoch: challengePacket.attemptEpoch,
+        fencingToken: challengePacket.fencingToken,
         provenance: {
           harness: "copilot",
           agentRole: "ev-finding-verifier",
@@ -413,6 +531,8 @@ describe("ev-ultra-review CLI", () => {
 
     expect(eventTypes).toContain("artifact_rejected")
     expect(eventTypes).toContain("feedback_issued")
+    expect(eventTypes).toContain("lease_acquired")
+    expect(eventTypes).toContain("lease_expired")
     expect(eventTypes).toContain("challenge_received")
     expect(eventTypes).toContain("downstream_invalidated")
     expect(eventTypes).toContain("challenge_dispositioned")

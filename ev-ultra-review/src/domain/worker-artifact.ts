@@ -5,6 +5,7 @@ import { canonicalDigest } from "../security/canonical-digest.js"
 const digestSchema = z.string().length(64)
 const MAX_WORKER_PACKET_BYTES = 25_000_000
 const harnessSchema = z.enum(["copilot", "opencode"])
+const fencingTokenSchema = z.uuid()
 const provenanceSchema = z
   .object({
     harness: harnessSchema,
@@ -52,6 +53,8 @@ const analysisPacketBaseSchema = z
     reviewRevision: z.number().int().positive(),
     harness: harnessSchema,
     scopeDigest: digestSchema,
+    attemptEpoch: z.number().int().positive().max(3),
+    fencingToken: fencingTokenSchema,
     committedThroughSequence: z.number().int().positive(),
     coveragePlanDigest: digestSchema,
     dimensionPlanDigest: digestSchema,
@@ -89,6 +92,8 @@ const analysisResponseBaseSchema = z
     runId: z.string().min(1),
     reviewRevision: z.number().int().positive(),
     packetDigest: digestSchema,
+    attemptEpoch: z.number().int().positive().max(3),
+    fencingToken: fencingTokenSchema,
     provenance: provenanceSchema.extend({ agentRole: z.literal("ev-risk-analyzer") }).strict(),
     unitResults: z.array(
       z
@@ -131,6 +136,8 @@ const verificationPacketBaseSchema = z
     reviewRevision: z.number().int().positive(),
     harness: harnessSchema,
     scopeDigest: digestSchema,
+    attemptEpoch: z.number().int().positive().max(3),
+    fencingToken: fencingTokenSchema,
     analysisResponseDigest: digestSchema,
     analysisInvocationId: z.string().min(1).max(256),
     coverage: z
@@ -173,6 +180,8 @@ const verificationResponseBaseSchema = z
     runId: z.string().min(1),
     reviewRevision: z.number().int().positive(),
     packetDigest: digestSchema,
+    attemptEpoch: z.number().int().positive().max(3),
+    fencingToken: fencingTokenSchema,
     provenance: provenanceSchema.extend({ agentRole: z.literal("ev-finding-verifier") }).strict(),
     candidateDispositions: z.array(
       z
@@ -322,6 +331,8 @@ export const validateAnalysisResponse = (
     response.runId !== packet.runId ||
     response.reviewRevision !== packet.reviewRevision ||
     response.packetDigest !== packet.packetDigest ||
+    response.attemptEpoch !== packet.attemptEpoch ||
+    response.fencingToken !== packet.fencingToken ||
     response.provenance.harness !== packet.harness
   ) {
     throw new Error("Analysis response binding mismatch")
@@ -430,6 +441,8 @@ export const validateVerificationResponse = (
     response.runId !== packet.runId ||
     response.reviewRevision !== packet.reviewRevision ||
     response.packetDigest !== packet.packetDigest ||
+    response.attemptEpoch !== packet.attemptEpoch ||
+    response.fencingToken !== packet.fencingToken ||
     response.provenance.harness !== packet.harness ||
     response.provenance.invocationId === packet.analysisInvocationId
   ) {

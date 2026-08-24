@@ -18,6 +18,6 @@ describe("runDeterministicEvals", () => {
       failed: 0
     })
     expect(persisted).toEqual(summary)
-    expect(summary.scenarios).toBeGreaterThanOrEqual(8)
+    expect(summary.scenarios).toBeGreaterThanOrEqual(20)
   })
 })

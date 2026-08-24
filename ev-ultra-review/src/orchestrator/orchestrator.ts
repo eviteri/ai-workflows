@@ -11,6 +11,7 @@ import {
 import { LocalGitSource, type LocalSnapshot, type LocalSource } from "../sources/local-git.js"
 import {
   parseBitbucketPrCoordinates,
+  validateLocalJiraHostArtifacts,
   validatePullRequestHostArtifacts
 } from "../sources/bitbucket-pr.js"
 import { verifyBitbucketRepositoryIdentity } from "../sources/repository-identity.js"
@@ -47,6 +48,12 @@ import { resolveDimensionPlan } from "../review/policies/index.js"
 import { analyzeSnapshot } from "../review/candidate-analyzer.js"
 import { verifyCandidates } from "../review/finding-verifier.js"
 import { renderMarkdown, type ReviewResult } from "../review/renderer.js"
+import { planRepositoryChecks, type CheckPlan } from "../checks/check-planner.js"
+import {
+  runPlannedChecks,
+  type ReviewCheckRuntime,
+  type ReviewCheckResult
+} from "../checks/check-orchestrator.js"
 
 interface PreparedReview {
   title: string
@@ -90,36 +97,79 @@ export class ReviewService {
 
   constructor(
     readonly repositoryRoot: string,
-    private readonly git = new LocalGitSource()
+    private readonly git = new LocalGitSource(),
+    private readonly checkRuntime?: ReviewCheckRuntime
   ) {
     this.store = new JsonlRunStore(repositoryRoot)
   }
 
   async reviewLocal(
     source: LocalSource,
-    options: { runId?: string; jiraKeys?: string[] } = {}
-  ): Promise<ReviewResult> {
+    options: {
+      runId?: string
+      jiraKeys: string[]
+      hostArtifacts: unknown[]
+      workerMode: "harness"
+    }
+  ): Promise<PreparedHarnessReview>
+
+  async reviewLocal(
+    source: LocalSource,
+    options?: {
+      runId?: string
+      jiraKeys?: string[]
+      hostArtifacts?: unknown[]
+      workerMode?: "built_in"
+    }
+  ): Promise<ReviewResult>
+
+  async reviewLocal(
+    source: LocalSource,
+    options: {
+      runId?: string
+      jiraKeys?: string[]
+      hostArtifacts?: unknown[]
+      workerMode?: "built_in" | "harness"
+    } = {}
+  ): Promise<ReviewResult | PreparedHarnessReview> {
+    const jiraKeys = options.jiraKeys ?? []
     const result = await this.review({
       ...(options.runId ? { runId: options.runId } : {}),
-      sourcePlan: { kind: "local", source, explicitJiraKeys: options.jiraKeys ?? [] },
-      prepare: () => ({
-        title: "",
-        collectSnapshot: () => this.git.collect(this.repositoryRoot, source),
-        sourceLabel: () =>
-          source.kind === "working_tree"
-            ? "working tree"
-            : source.kind === "range"
-              ? source.range
-              : `${source.target}...${source.branch}`,
-        explicitJiraKeys: options.jiraKeys ?? [],
-        jiraIssues: [],
-        hostArtifacts: []
-      })
-    })
+      workerMode: options.workerMode ?? "built_in",
+      sourcePlan: { kind: "local", source, explicitJiraKeys: jiraKeys },
+      prepare: () => {
+        const hostArtifacts = (options.hostArtifacts ?? []).map(parseHostArtifactInput)
+        const accepted = validateLocalJiraHostArtifacts(jiraKeys, hostArtifacts)
+        const jiraIssues = accepted.jira.map((artifact) =>
+          normalizeJiraIssue(
+            artifact.payload.key,
+            artifact.payload.id,
+            artifact.payload.fields as Record<string, AdfNode>
+          )
+        )
+        const ambiguous = jiraIssues.filter((issue) => issue.ambiguities.length)
 
-    if ("analysisPacketPath" in result) {
-      throw new Error("Local review unexpectedly entered harness worker mode")
-    }
+        if (ambiguous.length) {
+          throw new Error(
+            `Ambiguous Jira acceptance criteria require authoritative refresh: ${ambiguous.map((issue) => issue.issueKey).join(", ")}`
+          )
+        }
+
+        return {
+          title: "",
+          collectSnapshot: () => this.git.collect(this.repositoryRoot, source),
+          sourceLabel: () =>
+            source.kind === "working_tree"
+              ? "working tree"
+              : source.kind === "range"
+                ? source.range
+                : `${source.target}...${source.branch}`,
+          explicitJiraKeys: jiraKeys,
+          jiraIssues,
+          hostArtifacts
+        }
+      }
+    })
 
     return result
   }
@@ -239,6 +289,8 @@ export class ReviewService {
     }
 
     const packet = await this.invocationPacket(runId, "analyze", analysisPacketSchema)
+
+    this.assertCurrentWorkerLease(packet, value)
     const attempt = await this.workerAttempt(runId, "analyze")
     let response: AnalysisResponse
 
@@ -277,9 +329,22 @@ export class ReviewService {
       stepId: "analyze",
       subcheckId: "ev-risk-analyzer",
       attempt,
+      attemptEpoch: packet.attemptEpoch,
       artifactIds: [responseArtifact.artifactId],
       payloadArtifactId: responseArtifact.artifactId,
       payloadDigest: responseArtifact.digest
+    })
+    const completedPacketArtifact = await this.store.putArtifact(runId, "analysis-packet", packet)
+
+    await append({
+      type: "lease_expired",
+      stepId: "analyze",
+      subcheckId: "ev-risk-analyzer",
+      attempt,
+      attemptEpoch: packet.attemptEpoch,
+      artifactIds: [completedPacketArtifact.artifactId],
+      payloadArtifactId: completedPacketArtifact.artifactId,
+      payloadDigest: completedPacketArtifact.digest
     })
     await this.stage(
       runId,
@@ -303,6 +368,8 @@ export class ReviewService {
       reviewRevision: state.reviewRevision,
       harness: packet.harness,
       scopeDigest: packet.scopeDigest,
+      attemptEpoch: 1,
+      fencingToken: randomUUID(),
       analysisResponseDigest: response.responseDigest,
       analysisInvocationId: response.provenance.invocationId,
       coverage: {
@@ -324,10 +391,21 @@ export class ReviewService {
     )
 
     await append({
+      type: "lease_acquired",
+      stepId: "verify_and_check",
+      subcheckId: "ev-finding-verifier",
+      attempt: 1,
+      attemptEpoch: verificationPacket.attemptEpoch,
+      artifactIds: [packetArtifact.artifactId],
+      payloadArtifactId: packetArtifact.artifactId,
+      payloadDigest: packetArtifact.digest
+    })
+    await append({
       type: "model_invocation_started",
       stepId: "verify_and_check",
       subcheckId: "ev-finding-verifier",
       attempt: 1,
+      attemptEpoch: verificationPacket.attemptEpoch,
       artifactIds: [packetArtifact.artifactId],
       payloadArtifactId: packetArtifact.artifactId,
       payloadDigest: packetArtifact.digest
@@ -435,6 +513,8 @@ export class ReviewService {
       reviewRevision: revisedState.reviewRevision,
       harness: priorPacket.harness,
       scopeDigest: priorPacket.scopeDigest,
+      attemptEpoch: 1,
+      fencingToken: randomUUID(),
       analysisResponseDigest: priorPacket.analysisResponseDigest,
       analysisInvocationId: priorPacket.analysisInvocationId,
       coverage: priorPacket.coverage,
@@ -454,10 +534,21 @@ export class ReviewService {
     const packetArtifact = await this.store.putArtifact(runId, "verification-packet", packet)
 
     await append({
+      type: "lease_acquired",
+      stepId: "verify_and_check",
+      subcheckId: "ev-finding-verifier",
+      attempt: 1,
+      attemptEpoch: packet.attemptEpoch,
+      artifactIds: [packetArtifact.artifactId],
+      payloadArtifactId: packetArtifact.artifactId,
+      payloadDigest: packetArtifact.digest
+    })
+    await append({
       type: "model_invocation_started",
       stepId: "verify_and_check",
       subcheckId: "ev-finding-verifier",
       attempt: 1,
+      attemptEpoch: packet.attemptEpoch,
       artifactIds: [challengeArtifact.artifactId, packetArtifact.artifactId],
       payloadArtifactId: packetArtifact.artifactId,
       payloadDigest: packetArtifact.digest
@@ -678,6 +769,8 @@ export class ReviewService {
       reviewRevision: revisedState.reviewRevision,
       harness: priorPacket.harness,
       scopeDigest: newScopeDigest,
+      attemptEpoch: 1,
+      fencingToken: randomUUID(),
       committedThroughSequence: (await this.store.state(runId)).lastSequence,
       coveragePlanDigest: coverage.planDigest,
       dimensionPlanDigest: dimensionPlan.planDigest,
@@ -703,10 +796,21 @@ export class ReviewService {
     const packetArtifact = await this.store.putArtifact(runId, "analysis-packet", packet)
 
     await append({
+      type: "lease_acquired",
+      stepId: "analyze",
+      subcheckId: "ev-risk-analyzer",
+      attempt: 1,
+      attemptEpoch: packet.attemptEpoch,
+      artifactIds: [packetArtifact.artifactId],
+      payloadArtifactId: packetArtifact.artifactId,
+      payloadDigest: packetArtifact.digest
+    })
+    await append({
       type: "model_invocation_started",
       stepId: "analyze",
       subcheckId: "ev-risk-analyzer",
       attempt: 1,
+      attemptEpoch: packet.attemptEpoch,
       artifactIds: [refreshArtifact.artifactId, packetArtifact.artifactId],
       payloadArtifactId: packetArtifact.artifactId,
       payloadDigest: packetArtifact.digest
@@ -731,6 +835,8 @@ export class ReviewService {
     }
 
     const packet = await this.invocationPacket(runId, "verify_and_check", verificationPacketSchema)
+
+    this.assertCurrentWorkerLease(packet, value)
     const attempt = await this.workerAttempt(runId, "verify_and_check")
     let response: VerificationResponse
 
@@ -789,9 +895,26 @@ export class ReviewService {
       stepId: "verify_and_check",
       subcheckId: "ev-finding-verifier",
       attempt,
+      attemptEpoch: packet.attemptEpoch,
       artifactIds: [responseArtifact.artifactId],
       payloadArtifactId: responseArtifact.artifactId,
       payloadDigest: responseArtifact.digest
+    })
+    const completedPacketArtifact = await this.store.putArtifact(
+      runId,
+      "verification-packet",
+      packet
+    )
+
+    await append({
+      type: "lease_expired",
+      stepId: "verify_and_check",
+      subcheckId: "ev-finding-verifier",
+      attempt,
+      attemptEpoch: packet.attemptEpoch,
+      artifactIds: [completedPacketArtifact.artifactId],
+      payloadArtifactId: completedPacketArtifact.artifactId,
+      payloadDigest: completedPacketArtifact.digest
     })
 
     if (packet.challenge) {
@@ -874,6 +997,18 @@ export class ReviewService {
       )
     }
 
+    const acquired = await this.stageValue(
+      runId,
+      "acquire_and_profile",
+      z.looseObject({ snapshot: z.custom<LocalSnapshot>() })
+    )
+    const covered = await this.stageValue(
+      runId,
+      "coverage_and_context",
+      z.looseObject({ checkPlan: z.custom<CheckPlan>() })
+    )
+    const checks = await runPlannedChecks(acquired.snapshot, covered.checkPlan, this.checkRuntime)
+
     await this.stage(
       runId,
       append,
@@ -881,7 +1016,7 @@ export class ReviewService {
       {
         responseArtifactId: responseArtifact.artifactId,
         dispositions: response.candidateDispositions,
-        checks: [],
+        checks,
         blockerDecisions: findings.map((finding) => ({
           findingId: finding.id,
           eligible: false,
@@ -919,6 +1054,11 @@ export class ReviewService {
         : []),
       ...(unresolvedCriteria
         ? [`blocked: ${unresolvedCriteria} Jira acceptance criterion/criteria were not verified.`]
+        : []),
+      ...(checks.some((check) => check.status !== "passed")
+        ? [
+            `blocked: ${checks.filter((check) => check.status !== "passed").length} selected repository check(s) did not pass in a qualified sandbox.`
+          ]
         : [])
     ]
     const source = this.sourceLabel(preflight.source)
@@ -937,7 +1077,7 @@ export class ReviewService {
       headSha: preflight.headSha,
       intent,
       findings,
-      checks: [],
+      checks,
       coverage: packet.coverage,
       limitations
     }
@@ -1088,16 +1228,18 @@ export class ReviewService {
       jira: jiraAcquisition
     })
 
-    if (prepared.explicitJiraKeys.length) {
+    if (prepared.explicitJiraKeys.length && !prepared.jiraIssues.length) {
       throw new Error(`Run ${runId} blocked: explicit Jira context requires a qualified provider`)
     }
 
     const coverage = planCoverage(snapshot)
     const dimensionPlan = resolveDimensionPlan(coverage.units, profile)
     const selectedContext = await selectContext(snapshot, config.context)
+    const checkPlan = planRepositoryChecks(selectedContext.files)
     const stage3 = await this.stage(runId, append, "coverage_and_context", {
       coverage,
       dimensionPlan,
+      checkPlan,
       contextSelectionManifest: selectedContext.manifest,
       context: selectedContext.files.map((file) => ({ path: file.path, digest: file.digest }))
     })
@@ -1116,6 +1258,8 @@ export class ReviewService {
         reviewRevision: 1,
         harness,
         scopeDigest: snapshot.scopeDigest,
+        attemptEpoch: 1,
+        fencingToken: randomUUID(),
         committedThroughSequence: (await this.store.state(runId)).lastSequence,
         coveragePlanDigest: coverage.planDigest,
         dimensionPlanDigest: dimensionPlan.planDigest,
@@ -1148,10 +1292,21 @@ export class ReviewService {
       const packetArtifact = await this.store.putArtifact(runId, "analysis-packet", packet)
 
       await append({
+        type: "lease_acquired",
+        stepId: "analyze",
+        subcheckId: "ev-risk-analyzer",
+        attempt: 1,
+        attemptEpoch: packet.attemptEpoch,
+        artifactIds: [packetArtifact.artifactId],
+        payloadArtifactId: packetArtifact.artifactId,
+        payloadDigest: packetArtifact.digest
+      })
+      await append({
         type: "model_invocation_started",
         stepId: "analyze",
         subcheckId: "ev-risk-analyzer",
         attempt: 1,
+        attemptEpoch: packet.attemptEpoch,
         artifactIds: [packetArtifact.artifactId],
         payloadArtifactId: packetArtifact.artifactId,
         payloadDigest: packetArtifact.digest
@@ -1225,9 +1380,15 @@ export class ReviewService {
       )
     }
 
+    const checks: ReviewCheckResult[] = await runPlannedChecks(
+      snapshot,
+      checkPlan,
+      this.checkRuntime
+    )
+
     const stage5 = await this.stage(runId, append, "verify_and_check", {
       dispositions,
-      checks: [],
+      checks,
       blockerDecisions: findings.map((finding) => ({
         findingId: finding.id,
         eligible: false,
@@ -1243,6 +1404,11 @@ export class ReviewService {
     })
     const limitations = [
       snapshot.limitation,
+      ...(checks.some((check) => check.status !== "passed")
+        ? [
+            `blocked: ${checks.filter((check) => check.status !== "passed").length} selected repository check(s) did not pass in a qualified sandbox.`
+          ]
+        : []),
       ...(jiraCriterionCoverage.length
         ? [
             `${jiraCriterionCoverage.length} Jira acceptance criterion/criteria remain not_verified; remote publication is prohibited.`
@@ -1266,7 +1432,7 @@ export class ReviewService {
       headSha: snapshot.headSha,
       intent,
       findings,
-      checks: [],
+      checks,
       coverage: {
         total: coverage.units.length,
         inspected: coverage.units.filter((item) => item.disposition === "inspect").length,
@@ -1394,7 +1560,7 @@ export class ReviewService {
   }
 
   private sourceLabel(value: unknown): string {
-    const parsed = z
+    const pullRequest = z
       .object({
         kind: z.literal("bitbucket_pr"),
         coordinates: z.object({
@@ -1405,11 +1571,30 @@ export class ReviewService {
       })
       .safeParse(value)
 
-    if (!parsed.success) {
+    if (pullRequest.success) {
+      return `Bitbucket PR ${pullRequest.data.coordinates.workspace}/${pullRequest.data.coordinates.repository}#${pullRequest.data.coordinates.prId}`
+    }
+
+    const local = z
+      .object({
+        kind: z.literal("local"),
+        source: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("working_tree") }),
+          z.object({ kind: z.literal("range"), range: z.string() }),
+          z.object({ kind: z.literal("branch"), branch: z.string(), target: z.string() })
+        ])
+      })
+      .safeParse(value)
+
+    if (!local.success) {
       throw new Error("Harness review source coordinates are missing or invalid")
     }
 
-    return `Bitbucket PR ${parsed.data.coordinates.workspace}/${parsed.data.coordinates.repository}#${parsed.data.coordinates.prId}`
+    return local.data.source.kind === "working_tree"
+      ? "working tree"
+      : local.data.source.kind === "range"
+        ? local.data.source.range
+        : `${local.data.source.target}...${local.data.source.branch}`
   }
 
   private appender(runId: string, reviewRevision: number) {
@@ -1417,13 +1602,16 @@ export class ReviewService {
     const logger = new OperationalLogger(this.store.runDir(runId))
 
     return async (
-      input: Omit<NewRunEvent, "runId" | "reviewRevision" | "attemptEpoch" | "fencingToken">
+      input: Omit<NewRunEvent, "runId" | "reviewRevision" | "attemptEpoch" | "fencingToken"> & {
+        attemptEpoch?: number
+      }
     ) => {
+      const { attemptEpoch = 1, ...eventInput } = input
       const event = await this.store.append(runId, {
-        ...input,
+        ...eventInput,
         runId,
         reviewRevision,
-        attemptEpoch: 1,
+        attemptEpoch,
         fencingToken
       })
 
@@ -1473,6 +1661,97 @@ export class ReviewService {
     }
 
     return invocation.attempt
+  }
+
+  private assertCurrentWorkerLease(
+    packet: {
+      runId: string
+      reviewRevision: number
+      packetDigest: string
+      attemptEpoch: number
+      fencingToken: string
+    },
+    value: unknown
+  ): void {
+    const binding = z
+      .object({
+        runId: z.string(),
+        reviewRevision: z.number().int(),
+        packetDigest: z.string(),
+        attemptEpoch: z.number().int(),
+        fencingToken: z.string()
+      })
+      .safeParse(value)
+
+    if (
+      binding.success &&
+      (binding.data.runId !== packet.runId ||
+        binding.data.reviewRevision !== packet.reviewRevision ||
+        binding.data.packetDigest !== packet.packetDigest ||
+        binding.data.attemptEpoch !== packet.attemptEpoch ||
+        binding.data.fencingToken !== packet.fencingToken)
+    ) {
+      throw new Error("Stale worker lease or superseded packet; submission was ignored")
+    }
+  }
+
+  private async renewWorkerPacket(
+    runId: string,
+    value: unknown
+  ): Promise<{ artifactId: string; digest: string; attemptEpoch: number }> {
+    const analysis = analysisPacketSchema.safeParse(value)
+
+    if (analysis.success) {
+      const { packetDigest: _packetDigest, ...base } = analysis.data
+      const attemptEpoch = base.attemptEpoch + 1
+
+      if (attemptEpoch > 3) {
+        throw new Error("Worker packet attempt epoch ceiling exhausted")
+      }
+
+      const packet = createAnalysisPacket({
+        ...base,
+        attemptEpoch,
+        fencingToken: randomUUID()
+      })
+      const artifact = await this.store.putArtifact(runId, "analysis-packet", packet)
+
+      await this.store.writeRunFile(
+        runId,
+        "analysis-packet.json",
+        `${JSON.stringify(packet, null, 2)}\n`
+      )
+
+      return { ...artifact, attemptEpoch }
+    }
+
+    const verification = verificationPacketSchema.safeParse(value)
+
+    if (verification.success) {
+      const { packetDigest: _packetDigest, ...base } = verification.data
+      const attemptEpoch = base.attemptEpoch + 1
+
+      if (attemptEpoch > 3) {
+        throw new Error("Worker packet attempt epoch ceiling exhausted")
+      }
+
+      const packet = createVerificationPacket({
+        ...base,
+        attemptEpoch,
+        fencingToken: randomUUID()
+      })
+      const artifact = await this.store.putArtifact(runId, "verification-packet", packet)
+
+      await this.store.writeRunFile(
+        runId,
+        "verification-packet.json",
+        `${JSON.stringify(packet, null, 2)}\n`
+      )
+
+      return { ...artifact, attemptEpoch }
+    }
+
+    throw new Error("Committed worker packet cannot be renewed")
   }
 
   private async rejectWorkerSubmission(input: {
@@ -1546,6 +1825,7 @@ export class ReviewService {
       stepId: input.stepId,
       subcheckId: input.subcheckId,
       attempt: feedback.attempt,
+      attemptEpoch: currentInvocation.attemptEpoch,
       artifactIds: [rejectionArtifact.artifactId],
       payloadArtifactId: rejectionArtifact.artifactId,
       payloadDigest: rejectionArtifact.digest
@@ -1555,6 +1835,7 @@ export class ReviewService {
       stepId: input.stepId,
       subcheckId: input.subcheckId,
       attempt: feedback.attempt,
+      attemptEpoch: currentInvocation.attemptEpoch,
       artifactIds: [rejectionArtifact.artifactId],
       payloadArtifactId: rejectionArtifact.artifactId,
       payloadDigest: rejectionArtifact.digest,
@@ -1571,6 +1852,7 @@ export class ReviewService {
       stepId: input.stepId,
       subcheckId: input.subcheckId,
       attempt: feedback.attempt,
+      attemptEpoch: currentInvocation.attemptEpoch,
       artifactIds: [feedbackArtifact.artifactId],
       payloadArtifactId: feedbackArtifact.artifactId,
       payloadDigest: feedbackArtifact.digest
@@ -1580,21 +1862,44 @@ export class ReviewService {
       input.stepId === "analyze" ? "analysis-feedback.json" : "verification-feedback.json",
       `${JSON.stringify(feedback, null, 2)}\n`
     )
+    const packetArtifact = await this.store.getArtifact(
+      input.runId,
+      currentInvocation.payloadArtifactId
+    )
+
+    await append({
+      type: "lease_expired",
+      stepId: input.stepId,
+      subcheckId: input.subcheckId,
+      attempt: feedback.attempt,
+      attemptEpoch: currentInvocation.attemptEpoch,
+      artifactIds: [packetArtifact.artifactId],
+      payloadArtifactId: packetArtifact.artifactId,
+      payloadDigest: packetArtifact.digest
+    })
 
     if (feedback.allowedNextAction === "retry_same_step") {
-      const packetArtifact = await this.store.getArtifact(
-        input.runId,
-        currentInvocation.payloadArtifactId
-      )
+      const renewed = await this.renewWorkerPacket(input.runId, packetArtifact.value)
 
+      await append({
+        type: "lease_acquired",
+        stepId: input.stepId,
+        subcheckId: input.subcheckId,
+        attempt: feedback.attempt + 1,
+        attemptEpoch: renewed.attemptEpoch,
+        artifactIds: [renewed.artifactId],
+        payloadArtifactId: renewed.artifactId,
+        payloadDigest: renewed.digest
+      })
       await append({
         type: "model_invocation_started",
         stepId: input.stepId,
         subcheckId: input.subcheckId,
         attempt: feedback.attempt + 1,
-        artifactIds: [packetArtifact.artifactId, feedbackArtifact.artifactId],
-        payloadArtifactId: packetArtifact.artifactId,
-        payloadDigest: packetArtifact.digest
+        attemptEpoch: renewed.attemptEpoch,
+        artifactIds: [renewed.artifactId, feedbackArtifact.artifactId],
+        payloadArtifactId: renewed.artifactId,
+        payloadDigest: renewed.digest
       })
     } else {
       await append({
@@ -1602,6 +1907,7 @@ export class ReviewService {
         stepId: input.stepId,
         subcheckId: input.subcheckId,
         attempt: feedback.attempt,
+        attemptEpoch: currentInvocation.attemptEpoch,
         artifactIds: [],
         payloadDigest: canonicalDigest.json("ev.step-start.v1", {
           stageId: input.stepId,
@@ -1613,6 +1919,7 @@ export class ReviewService {
         stepId: input.stepId,
         subcheckId: input.subcheckId,
         attempt: feedback.attempt,
+        attemptEpoch: currentInvocation.attemptEpoch,
         artifactIds: [feedbackArtifact.artifactId],
         payloadArtifactId: feedbackArtifact.artifactId,
         payloadDigest: feedbackArtifact.digest,

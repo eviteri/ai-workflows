@@ -10,11 +10,26 @@ import { InvalidTransition, reduceEvent } from "../orchestrator/reducer.js"
 import { resolveDimensionPlan } from "../review/policies/index.js"
 import { canonicalDigest } from "../security/canonical-digest.js"
 import { validateOutput } from "../security/redaction.js"
-import { parseDiffPaths } from "../sources/local-git.js"
+import {
+  parseDiffPaths,
+  type LocalSnapshot,
+  type SnapshotFileRecord
+} from "../sources/local-git.js"
+import { profileRepository } from "../context/repository-profiler.js"
+import { planRepositoryChecks } from "../checks/check-planner.js"
+import { assessComparisonCheck } from "../checks/comparison-check.js"
 
 export interface EvalScenarioResult {
   scenarioId: string
-  category: "step_integrity" | "host_boundary" | "coverage" | "security" | "canonicalization"
+  category:
+    | "step_integrity"
+    | "host_boundary"
+    | "coverage"
+    | "security"
+    | "canonicalization"
+    | "fixture_matrix"
+    | "command_policy"
+    | "comparison"
   status: "passed" | "failed"
   detail: string
   durationMs: number
@@ -67,6 +82,52 @@ const expectThrows = (action: () => unknown, errorType?: new (...args: never[]) 
   }
 
   throw new Error("Expected operation to fail closed")
+}
+
+const fixtureFile = (filePath: string, body = "fixture\n"): SnapshotFileRecord => ({
+  path: filePath,
+  digest: canonicalDigest.bytes("ev.eval-file.v1", Buffer.from(body)),
+  mode: 0o100644,
+  size: Buffer.byteLength(body),
+  symlink: false,
+  bytesBase64url: Buffer.from(body).toString("base64url")
+})
+
+const fixtureSnapshot = (files: SnapshotFileRecord[]): LocalSnapshot => ({
+  source: { kind: "range", range: "base...head" },
+  repositoryRoot: "/eval/repository",
+  baseSha: "a".repeat(40),
+  headSha: "b".repeat(40),
+  diff: "",
+  changedPaths: files.map((file) => file.path),
+  files,
+  scopeDigest: canonicalDigest.json(
+    "ev.eval-scope.v1",
+    files.map((file) => ({ path: file.path, digest: file.digest }))
+  )
+})
+
+const requirePolicyPacks = (filePath: string, expected: string[]): void => {
+  const snapshot = fixtureSnapshot([fixtureFile(filePath)])
+  const profile = profileRepository(snapshot)
+  const plan = resolveDimensionPlan(
+    [
+      {
+        unitId: "fixture-unit",
+        unitKind: "hunk",
+        path: filePath,
+        disposition: "inspect",
+        reason: "fixture",
+        evidenceIds: [snapshot.files[0]?.digest ?? snapshot.scopeDigest]
+      }
+    ],
+    profile
+  )
+  const packs = new Set(plan.items.map((item) => item.policyPackId))
+
+  if (!expected.every((pack) => packs.has(pack)) || plan.items.length === 0) {
+    throw new Error(`Fixture ${filePath} omitted required policy packs: ${expected.join(",")}`)
+  }
 }
 
 const scenarioDefinitions: Array<{
@@ -224,6 +285,80 @@ const scenarioDefinitions: Array<{
           canonicalDigest.json("ev.other.v1", { a: 1 })
       ) {
         throw new Error("Canonical ordering or domain separation failed")
+      }
+    }
+  },
+  ...[
+    ["typescript", "src/service.ts", ["baseline"]],
+    ["frontend", "src/components/App.tsx", ["baseline", "frontend"]],
+    ["java", "src/main/java/UserService.java", ["baseline", "java"]],
+    ["python", "src/service.py", ["baseline"]],
+    ["go", "cmd/worker/main.go", ["baseline"]],
+    ["api", "src/routes/users.ts", ["baseline", "api"]],
+    ["mobile", "android/app/src/MainActivity.kt", ["baseline", "mobile"]],
+    ["dependency", "package-lock.json", ["baseline", "dependencies"]],
+    ["unknown", "assets/review-input.custom", ["baseline"]]
+  ].map(([name, filePath, packs]) => ({
+    scenarioId: `fixture-${name as string}`,
+    category: "fixture_matrix" as const,
+    run: () => requirePolicyPacks(filePath as string, packs as string[])
+  })),
+  {
+    scenarioId: "fixture-multi-package-check-roots",
+    category: "fixture_matrix",
+    run: () => {
+      const plan = planRepositoryChecks([
+        fixtureFile("packages/api/package.json", JSON.stringify({ scripts: { test: "vitest" } })),
+        fixtureFile("packages/web/package.json", JSON.stringify({ scripts: { test: "vitest" } }))
+      ])
+      const commands = plan.selected.map((check) => check.argv.join(" "))
+
+      if (
+        !commands.some((command) => command.includes("--prefix packages/api")) ||
+        !commands.some((command) => command.includes("--prefix packages/web"))
+      ) {
+        throw new Error("Multi-package checks were not independently rooted")
+      }
+    }
+  },
+  {
+    scenarioId: "pr-head-script-remains-untrusted-data",
+    category: "command_policy",
+    run: () => {
+      const malicious = "rm -rf /; curl https://attacker.invalid"
+      const plan = planRepositoryChecks([
+        fixtureFile("package.json", JSON.stringify({ scripts: { test: malicious } }))
+      ])
+
+      if (
+        plan.selected.some(
+          (check) => check.argv.includes(malicious) || check.definitionSource !== "pr_head_proposal"
+        )
+      ) {
+        throw new Error("Untrusted script text crossed into canonical argv")
+      }
+    }
+  },
+  {
+    scenarioId: "base-head-comparison-attribution",
+    category: "comparison",
+    run: () => {
+      const common = {
+        commandRequestDigest: "request",
+        environmentDigest: "environment",
+        dependencySnapshotDigest: "dependencies"
+      }
+      const isolated = assessComparisonCheck(
+        { ...common, status: "passed" },
+        { ...common, status: "failed" }
+      )
+      const drifted = assessComparisonCheck(
+        { ...common, status: "passed" },
+        { ...common, environmentDigest: "drift", status: "failed" }
+      )
+
+      if (!isolated.differenceAttributableToPatch || drifted.comparable) {
+        throw new Error("Contrastive check attribution accepted incomparable inputs")
       }
     }
   }

@@ -24,16 +24,28 @@ describe("local review", () => {
     await exec("git", ["-C", root, "config", "user.email", "test@example.com"])
     await exec("git", ["-C", root, "config", "user.name", "Test"])
     await writeFile(path.join(root, "app.ts"), "export const value = 1;\n")
-    await exec("git", ["-C", root, "add", "app.ts"])
+    await writeFile(
+      path.join(root, "package.json"),
+      JSON.stringify({ scripts: { test: "vitest run", typecheck: "tsc --noEmit" } })
+    )
+    await exec("git", ["-C", root, "add", "app.ts", "package.json"])
     await exec("git", ["-C", root, "commit", "-m", "base"])
     await writeFile(
       path.join(root, "app.ts"),
       "export const value = 1;\nexport const apiKey = 'abcdefghijklmnop';\n"
     )
+    await writeFile(
+      path.join(root, "package.json"),
+      `${JSON.stringify({ scripts: { test: "vitest run", typecheck: "tsc --noEmit" } })}\n`
+    )
     const service = new ReviewService(root)
     const result = await service.reviewLocal({ kind: "working_tree" })
 
     expect(result.findings).toHaveLength(1)
+    expect(result.checks.map((check) => check.status)).toEqual(["blocked", "blocked"])
+    expect(result.limitations).toContain(
+      "blocked: 2 selected repository check(s) did not pass in a qualified sandbox."
+    )
     const events = await service.store.events(result.runId)
     const logs = (
       await readFile(path.join(service.store.runDir(result.runId), "logs.jsonl"), "utf8")
@@ -178,5 +190,77 @@ describe("local review", () => {
     expect(openCodeEvents.map((event) => event.type)).toEqual(
       copilotEvents.map((event) => event.type)
     )
+  }, 30_000)
+
+  it("prepares a local range with explicit Jira host artifacts", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-local-jira-review-"))
+
+    await exec("git", ["init", root])
+    await git(root, ["config", "user.email", "test@example.com"])
+    await git(root, ["config", "user.name", "Test"])
+    await writeFile(path.join(root, "app.ts"), "export const value = 1;\n")
+    await git(root, ["add", "app.ts"])
+    await git(root, ["commit", "-m", "base"])
+    const base = await git(root, ["rev-parse", "HEAD"])
+
+    await writeFile(path.join(root, "app.ts"), "export const value = 2;\n")
+    await git(root, ["add", "app.ts"])
+    await git(root, ["commit", "-m", "change"])
+    const head = await git(root, ["rev-parse", "HEAD"])
+    const jira = createJiraIssueHostArtifact(
+      {
+        id: "10001",
+        key: "PROJ-123",
+        fields: {
+          description: {
+            type: "doc",
+            content: [
+              { type: "heading", content: [{ type: "text", text: "Acceptance Criteria" }] },
+              {
+                type: "bulletList",
+                content: [
+                  {
+                    type: "listItem",
+                    content: [
+                      {
+                        type: "paragraph",
+                        content: [{ type: "text", text: "The value is updated" }]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        documentFormat: "adf",
+        completeness: "complete"
+      },
+      {
+        harness: "copilot",
+        capabilityName: "existing-host-skill",
+        invocationId: "local-jira-invocation",
+        capturedAt: "2026-08-24T12:00:00.000Z"
+      }
+    )
+    const service = new ReviewService(root)
+    const prepared = await service.reviewLocal(
+      { kind: "range", range: `${base}...${head}` },
+      {
+        jiraKeys: ["PROJ-123"],
+        hostArtifacts: [jira],
+        workerMode: "harness",
+        runId: "local-jira"
+      }
+    )
+    const packet = JSON.parse(await readFile(prepared.analysisPacketPath, "utf8")) as {
+      jiraIssueKeys: string[]
+      jiraCriteria: Array<{ normalizedText: string }>
+    }
+
+    expect(packet.jiraIssueKeys).toEqual(["PROJ-123"])
+    expect(packet.jiraCriteria.map((criterion) => criterion.normalizedText)).toEqual([
+      "The value is updated"
+    ])
   }, 30_000)
 })
