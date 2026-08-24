@@ -309,4 +309,25 @@ ${operation}
       }
     }
   }, 30_000)
+
+  it("rejects every truncated immutable-artifact byte prefix without false success", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-store-artifact-bytes-"))
+    const store = new JsonlRunStore(root)
+    const artifact = await store.putArtifact("run", "byte-boundary", {
+      value: "durable-publication-packet"
+    })
+    const artifactPath = path.join(store.runDir("run"), "artifacts", `${artifact.artifactId}.json`)
+    const complete = await readFile(artifactPath)
+
+    for (let byteLength = 0; byteLength < complete.byteLength - 1; byteLength += 1) {
+      await writeFile(artifactPath, complete.subarray(0, byteLength))
+      await expect(store.getArtifact("run", artifact.artifactId)).rejects.toThrow()
+    }
+
+    await writeFile(artifactPath, complete.subarray(0, complete.byteLength - 1))
+    await expect(store.getArtifact("run", artifact.artifactId)).resolves.toEqual(artifact)
+
+    await writeFile(artifactPath, complete)
+    await expect(store.getArtifact("run", artifact.artifactId)).resolves.toEqual(artifact)
+  })
 })

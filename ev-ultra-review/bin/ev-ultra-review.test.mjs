@@ -236,6 +236,56 @@ describe("ev-ultra-review CLI", () => {
     ).rejects.toThrow("requalification is required")
   }, 30_000)
 
+  it("creates a fail-closed digest-bound non-production release manifest", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-release-gate-"))
+    const cli = path.resolve("bin/ev-ultra-review.mjs")
+
+    await mkdir(path.join(root, "config"), { recursive: true })
+    await mkdir(path.join(root, "dist"), { recursive: true })
+    await writeFile(path.join(root, "release.txt"), "credential-free release\n")
+    await writeFile(path.join(root, "dist", "manifest.json"), JSON.stringify({ version: "test" }))
+    await writeFile(
+      path.join(root, "config", "secret-scan-policy.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "secret_scan_policy",
+        scannerVersion: "1.1.0",
+        maxFileBytes: 100000,
+        includePaths: ["release.txt", "dist/manifest.json"],
+        excludedDirectoryNames: [],
+        excludedFileSuffixes: [],
+        allowlist: []
+      })
+    )
+    const qualification = await recordContractQualification(root, "release-lease")
+    const result = await execFileAsync(
+      process.execPath,
+      [
+        cli,
+        "release-gate",
+        "--harness",
+        "copilot",
+        "--require",
+        "contract_ready",
+        "--owner-id",
+        "release-owner",
+        "--output",
+        "release-manifest.json"
+      ],
+      { cwd: root, encoding: "utf8", maxBuffer: 10_000_000 }
+    )
+    const manifest = JSON.parse(await readFile(path.join(root, "release-manifest.json"), "utf8"))
+
+    expect(result.stdout).toContain("Release gate passed: contract_ready")
+    expect(result.stdout).toContain("Production authorized: no")
+    expect(manifest).toMatchObject({
+      qualificationDigest: qualification.qualificationDigest,
+      ownerId: "release-owner",
+      productionAuthorized: false,
+      liveModelQualification: "not_run"
+    })
+  }, 30_000)
+
   it("prepares a local Jira range review through host artifacts", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-local-jira-"))
     const cli = path.resolve("bin/ev-ultra-review.mjs")

@@ -42,6 +42,12 @@ import {
   validateHostQualificationResponse
 } from "./qualification/host-qualification.js"
 import { QualificationHistory } from "./qualification/qualification-history.js"
+import { scanReleaseSecrets } from "./security/secret-scanner.js"
+import {
+  createReleaseQualificationManifest,
+  readDeterministicQualificationManifest,
+  writeReleaseQualificationManifest
+} from "./qualification/release-qualification.js"
 
 interface Parsed {
   command: string
@@ -191,6 +197,7 @@ Usage:
   ev-ultra-review submit-host-qualification --request <file> --artifact <credential-free-response-file> --output <report-file>
   ev-ultra-review qualification-status --harness <copilot|opencode> [--json]
   ev-ultra-review check-host-qualification --harness <copilot|opencode> [--require <contract_ready|non_production_live_qualified>]
+  ev-ultra-review release-gate --harness <copilot|opencode> --require <contract_ready|non_production_live_qualified> --owner-id <id> [--output <file>] [<automation-policy-source> --automation-policy-digest <sha256>]
   ev-ultra-review prepare-publication-identity --input <file> --output <file> <--trust-policy <file>|<automation-policy-source> --automation-policy-digest <sha256>> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
   ev-ultra-review prepare-publication-response --input <file> --output <file>
   ev-ultra-review eval
@@ -233,6 +240,66 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
 
     process.stdout.write(
       `Deterministic eval passed: ${summary.passed}/${summary.scenarios}; live-model qualification=${summary.liveModelQualification}.\nResults: ${summary.resultDirectory}\n`
+    )
+
+    return
+  }
+
+  if (parsed.command === "release-gate") {
+    const harness = stringFlag(parsed, "harness")
+    const required = stringFlag(parsed, "require")
+    const ownerId = stringFlag(parsed, "owner-id")
+    const output = stringFlag(parsed, "output")
+
+    if (
+      !ownerId ||
+      !["copilot", "opencode"].includes(harness ?? "") ||
+      !["contract_ready", "non_production_live_qualified"].includes(required ?? "")
+    ) {
+      throw new Error("release-gate requires harness, qualification level, and owner-id")
+    }
+
+    const qualification = await new QualificationHistory(cwd).assertCurrent(
+      harness as "copilot" | "opencode",
+      required as "contract_ready" | "non_production_live_qualified"
+    )
+    const automationPolicy = hasAutomationPolicyFlags(parsed)
+      ? await loadAutomationPolicyFromFlags(parsed, cwd, true)
+      : undefined
+
+    if (automationPolicy && automationPolicy.qualification.harness !== harness) {
+      throw new Error("Release-gate harness does not match the automation policy")
+    }
+
+    const evalSummary = await runDeterministicEvals(cwd)
+    const deterministicManifest = await readDeterministicQualificationManifest(
+      path.join(evalSummary.resultDirectory, "qualification-manifest.json")
+    )
+    const releaseSecretScan = await scanReleaseSecrets({
+      repositoryRoot: cwd,
+      policy: await readBoundedJsonFile("config/secret-scan-policy.json", cwd)
+    })
+
+    if (releaseSecretScan.status !== "passed") {
+      throw new Error(
+        `Release secret scan found ${releaseSecretScan.findings.length} unallowlisted finding(s)`
+      )
+    }
+
+    const packageManifest = await readBoundedJsonFile("dist/manifest.json", cwd)
+    const manifest = createReleaseQualificationManifest({
+      ownerId,
+      requiredLevel: required as "contract_ready" | "non_production_live_qualified",
+      qualification,
+      deterministicManifest,
+      releaseSecretScan,
+      packageManifest,
+      ...(automationPolicy ? { automationPolicy } : {})
+    })
+    const destination = await writeReleaseQualificationManifest(cwd, manifest, output)
+
+    process.stdout.write(
+      `Release gate passed: ${manifest.status}\nManifest: ${destination}\nDigest: ${manifest.manifestDigest}\nProduction authorized: no\n`
     )
 
     return

@@ -292,6 +292,21 @@ node bin/ev-ultra-review.mjs check-host-qualification \
 
 Lifecycle state is `current`, `due_soon` during the final seven days, `expired`, or `missing`. The check command fails closed for missing, expired, insufficient, or digest-corrupted history so CI can require requalification.
 
+## Release safety gate
+
+After recording the required harness qualification, run the deterministic release gate with an accountable owner:
+
+```bash
+npm run release:gate -- \
+  --harness copilot \
+  --require non_production_live_qualified \
+  --owner-id team-review-platform
+```
+
+The gate rebuilds and runs the deterministic eval suite, performs the version-pinned pattern and contextual-entropy scan from [the secret-scan policy](config/secret-scan-policy.json), verifies the current harness qualification, and writes `.ev-ultra-review/release/<harness>.json`. That manifest canonically binds the eval manifest, scanned release contents, package manifest, qualification report, owner, and expiry. Supplying automation-policy flags also binds that authority. Any production destination is rejected while live-model qualification remains `not_run`; the command never turns deterministic or synthetic evidence into a production claim.
+
+The scanner examines editable source/configuration, canonical harness assets, and generated release bundles. Test fixtures and source maps are excluded from release content, while the intentional eval authorization canary is admitted only through exact reviewed path/rule/value-digest entries. Findings contain digests and locations, never captured plaintext.
+
 ## Run artifacts
 
 Each run is stored at `.ev-ultra-review/runs/<run-id>/`:
@@ -356,7 +371,7 @@ Use `npm run format` to format maintained project files. Prettier and ESLint exc
 
 `npm run validate` starts with the formatting check and runs the local deterministic suite. Optional live host qualification is operator-owned because model selection and authenticated Jira/Bitbucket capabilities belong to the existing Copilot/OpenCode installation. A missing live environment is unavailable, never a pass.
 
-`npm run eval` invokes the packaged CLI and writes an inspectable bundle under `.ev-ultra-review/eval-results/<id>/` containing the summary, scenario JSONL, step-integrity results, secret scan, and qualification manifest. The deterministic bundle is explicitly marked preliminary and `liveModelQualification: not_run`; it cannot qualify a Copilot/OpenCode model binding by itself.
+`npm run eval` invokes the packaged CLI and writes an inspectable bundle under `.ev-ultra-review/eval-results/<id>/` containing the summary, scenario JSONL, step-integrity results, an actual scan of those outputs, and a canonical digest-bound qualification manifest. The deterministic bundle is explicitly marked preliminary and `liveModelQualification: not_run`; it cannot qualify a Copilot/OpenCode model binding by itself.
 
 ## Architecture
 

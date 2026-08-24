@@ -34,6 +34,7 @@
     "test": "npm run build && vitest run --maxWorkers=4",
     "eval": "npm run build && node bin/ev-ultra-review.mjs eval",
     "qualify": "npm run eval && vitest run src/domain/workflow.test.ts src/orchestrator/reducer.test.ts src/domain/worker-artifact.test.ts src/qualification/host-qualification.test.ts src/qualification/qualification-history.test.ts",
+    "release:gate": "npm run build && node bin/ev-ultra-review.mjs release-gate",
     "pack": "npm run build && npm pack --dry-run --cache .ev-ultra-review/npm-cache",
     "smoke:copilot": "npm run build && vitest run src/installers/copilot-installer.test.ts harnesses/copilot/install.test.mjs harnesses/copilot/uninstall.test.mjs build/harness-packager.test.mjs",
     "smoke:opencode": "npm run build && vitest run src/installers/opencode-installer.test.ts harnesses/opencode/install.test.mjs harnesses/opencode/uninstall.test.mjs build/harness-packager.test.mjs",

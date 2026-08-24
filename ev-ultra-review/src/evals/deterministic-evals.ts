@@ -46,6 +46,8 @@ import {
   parseHostQualificationReport,
   REQUIRED_HOST_CAPABILITIES
 } from "../qualification/host-qualification.js"
+import { scanReleaseSecrets, SECRET_SCANNER_VERSION } from "../security/secret-scanner.js"
+import { createDeterministicQualificationManifest } from "../qualification/release-qualification.js"
 
 export interface EvalScenarioResult {
   scenarioId: string
@@ -788,6 +790,68 @@ const scenarioDefinitions: Array<{
         throw new Error("Publication recovery did not rotate its fenced scan-only packet")
       }
     }
+  },
+  {
+    scenarioId: "publication-unknown-acceptance-is-adopted-without-repost",
+    category: "publication",
+    run: () => {
+      const { preflight } = publicationFixture()
+      const recovery = renewPublicationPreflightPacket(preflight, [], "recovery_scan_only")
+      const action = recovery.actions[0]
+
+      if (!action) {
+        throw new Error("Recovery fixture omitted its publication action")
+      }
+
+      const response = createPublicationPreflightResponse({
+        schemaVersion: 1,
+        kind: "publication_preflight_response",
+        runId: recovery.runId,
+        reviewRevision: recovery.reviewRevision,
+        packetDigest: recovery.packetDigest,
+        attemptEpoch: recovery.attemptEpoch,
+        fencingToken: recovery.fencingToken,
+        provenance: {
+          harness: "copilot",
+          capabilityName: "bitbucket-comments",
+          invocationId: "recovery-scan",
+          capturedAt: "2026-08-23T00:03:00.000Z"
+        },
+        lease: {
+          key: `eval/repository#1@${recovery.headSha}`,
+          ownerId: "recovery-owner",
+          fencingToken: recovery.fencingToken,
+          acquiredAt: "2026-08-23T00:02:00.000Z",
+          expiresAt: "2026-08-23T00:04:00.000Z",
+          heldThrough: "2026-08-23T00:03:01.000Z",
+          providerAttestationArtifactId: "recovery-lease-proof"
+        },
+        freshState: {
+          headSha: recovery.headSha,
+          title: "Eval title",
+          titleDigest: recovery.titleDigest,
+          comments: "complete"
+        },
+        actionObservations: [
+          {
+            publicationKey: action.publicationKey,
+            state: "adopted",
+            remoteComment: {
+              id: "accepted-before-response-loss",
+              actorUuid: "actor",
+              body: action.transmittedBody
+            }
+          }
+        ]
+      })
+      const accepted = validatePublicationPreflightResponse(recovery, response, "actor")
+
+      if (accepted.actionObservations[0]?.state !== "adopted") {
+        throw new Error("Recovery scan did not adopt the authenticated accepted comment")
+      }
+
+      expectThrows(() => createLeaseBoundExecutionPacket(recovery, accepted))
+    }
   }
 ]
 
@@ -834,55 +898,67 @@ export const runDeterministicEvals = async (
     scenarios: results.length,
     resultDirectory
   }
+  const summaryText = `${JSON.stringify(summary, null, 2)}\n`
+  const scenarioResultsText = `${results.map((result) => JSON.stringify(result)).join("\n")}\n`
+  const stepIntegrityText = `${JSON.stringify(
+    results.filter((result) => result.category === "step_integrity"),
+    null,
+    2
+  )}\n`
 
   await mkdir(resultDirectory, { recursive: true, mode: 0o700 })
   await Promise.all([
-    writeFile(path.join(resultDirectory, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`, {
+    writeFile(path.join(resultDirectory, "summary.json"), summaryText, { mode: 0o600 }),
+    writeFile(path.join(resultDirectory, "scenario-results.jsonl"), scenarioResultsText, {
       mode: 0o600
     }),
-    writeFile(
-      path.join(resultDirectory, "scenario-results.jsonl"),
-      `${results.map((result) => JSON.stringify(result)).join("\n")}\n`,
-      { mode: 0o600 }
+    writeFile(path.join(resultDirectory, "step-integrity.json"), stepIntegrityText, {
+      mode: 0o600
+    })
+  ])
+  const resultRelative = path.relative(repositoryRoot, resultDirectory).replaceAll("\\", "/")
+  const secretScan = await scanReleaseSecrets({
+    repositoryRoot,
+    policy: {
+      schemaVersion: 1,
+      kind: "secret_scan_policy",
+      scannerVersion: SECRET_SCANNER_VERSION,
+      maxFileBytes: 2_000_000,
+      includePaths: [
+        `${resultRelative}/summary.json`,
+        `${resultRelative}/scenario-results.jsonl`,
+        `${resultRelative}/step-integrity.json`
+      ],
+      excludedDirectoryNames: [],
+      excludedFileSuffixes: [],
+      allowlist: []
+    }
+  })
+  const deterministicManifest = createDeterministicQualificationManifest({
+    summary,
+    deterministicScenarioDigest: canonicalDigest.json(
+      "ev.eval-scenarios.v1",
+      scenarioDefinitions.map(({ scenarioId, category }) => ({ scenarioId, category }))
     ),
-    writeFile(
-      path.join(resultDirectory, "step-integrity.json"),
-      `${JSON.stringify(
-        results.filter((result) => result.category === "step_integrity"),
-        null,
-        2
-      )}\n`,
-      { mode: 0o600 }
-    ),
+    scenarioResults: scenarioResultsText,
+    stepIntegrity: stepIntegrityText,
+    secretScan
+  })
+
+  await Promise.all([
     writeFile(
       path.join(resultDirectory, "secret-scan.json"),
-      `${JSON.stringify(
-        results.filter((result) => result.category === "security"),
-        null,
-        2
-      )}\n`,
+      `${JSON.stringify(secretScan, null, 2)}\n`,
       { mode: 0o600 }
     ),
     writeFile(
       path.join(resultDirectory, "qualification-manifest.json"),
-      `${JSON.stringify(
-        {
-          schemaVersion: 1,
-          deterministicScenarioDigest: canonicalDigest.json(
-            "ev.eval-scenarios.v1",
-            scenarioDefinitions.map(({ scenarioId, category }) => ({ scenarioId, category }))
-          ),
-          liveQualification: "not_run",
-          releaseThresholdStatus: "preliminary"
-        },
-        null,
-        2
-      )}\n`,
+      `${JSON.stringify(deterministicManifest, null, 2)}\n`,
       { mode: 0o600 }
     )
   ])
 
-  if (failed) {
+  if (failed || secretScan.status !== "passed") {
     throw new Error(`Deterministic eval failed ${failed}/${results.length} scenario(s)`)
   }
 
