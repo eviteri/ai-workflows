@@ -76,7 +76,7 @@ Implemented and locally validated:
 - local Jira continuation through explicit Jira keys and matching host artifacts;
 - targeted repository-check planning, exact canonical argv policy, disposable verified snapshots, and qualified-runtime execution;
 - stage-worker lease epochs and fencing tokens that reject superseded responses without appending them;
-- interactive publication intent, digest approval, HMAC-signed exact execution packets, durable action states, and scan-only ambiguous-response recovery.
+- operator-pinned publication identity/approval authority, exact digest approval, HMAC-signed actions, lease-first read-only preflights, one-action execution packets, durable action states, and scan-only ambiguous-response recovery.
 
 Partial or unavailable:
 
@@ -149,12 +149,21 @@ The refresh records old/new issue and criterion digests, increments the global r
 
 ## Interactive publication
 
-Publication is a distinct user-authorized operation for a finalized Bitbucket PR review. First obtain and prepare a new complete Bitbucket PR snapshot. Obtain a credential-broker result from the active harness containing only the expected Bitbucket actor UUID, marker-key ID, opaque credential/key handle IDs, trust source, and provenance ID. It must not contain credentials or key material. Prepare it with:
+Publication is a distinct user-authorized operation for a finalized Bitbucket PR review. First obtain and prepare a new complete Bitbucket PR snapshot. Before processing the identity result, create an operator-controlled trust policy that pins the harness, credential-broker capability name, expected actor, opaque key/credential handle IDs, approval authority ID, and a stable trust artifact ID. It contains no credentials. Prepare the digest-bound owner-only policy once:
+
+```bash
+node bin/ev-ultra-review.mjs prepare-publication-trust-policy \
+  --input /secure/path/publication-trust.raw.json \
+  --output /secure/path/publication-trust.json
+```
+
+Obtain a credential-broker result from the active harness containing only the expected Bitbucket actor UUID, marker-key ID, opaque credential/key handle IDs, trust source, and provenance ID. It must not contain credentials or key material. EV rejects any identity field or broker provenance that differs from the pinned policy. Prepare it with:
 
 ```bash
 node bin/ev-ultra-review.mjs prepare-publication-identity \
   --input /tmp/publication-identity-result.json \
   --output /tmp/publication-identity.json \
+  --trust-policy /secure/path/publication-trust.json \
   --harness copilot \
   --capability-name existing-credential-broker \
   --invocation-id identity-123
@@ -166,10 +175,11 @@ Prepare and inspect the exact publication preview:
 node bin/ev-ultra-review.mjs publish <run-id> \
   --prepare \
   --bitbucket-artifact /tmp/fresh-bitbucket-artifact.json \
-  --identity-artifact /tmp/publication-identity.json
+  --identity-artifact /tmp/publication-identity.json \
+  --trust-policy /secure/path/publication-trust.json
 ```
 
-After the user explicitly approves the printed intent digest, create the execution packet. The marker-key file must be a regular, non-symlink, current-user-owned file with no group/other permissions and at least 32 bytes. Its contents are read only for local HMAC generation and never persisted.
+After the user explicitly approves the printed intent digest, create the read-only preflight packet. `--user-provenance` must equal the approval authority pinned by the trust policy. The marker-key file must be a regular, non-symlink, current-user-owned file with no group/other permissions and at least 32 bytes. Its contents are read only for local HMAC generation and never persisted.
 
 ```bash
 node bin/ev-ultra-review.mjs approve-publication <run-id> \
@@ -178,7 +188,7 @@ node bin/ev-ultra-review.mjs approve-publication <run-id> \
   --user-provenance <interactive-session-artifact-id>
 ```
 
-Pass the emitted `publication-execution-packet.json` unchanged to the existing Bitbucket comment capability. That capability must acquire a shared cross-machine lease, re-fetch the head/title, scan every comment page, and execute only the exact packet action. Save its credential-free response, then run:
+Pass the emitted `publication-preflight-packet.json` unchanged to the existing Bitbucket comment capability. This packet is explicitly read-only. The capability acquires a shared cross-machine lease, re-fetches the head/title, scans every comment page, and returns ordered `absent | adopted | ambiguous` observations without writing. Save its credential-free `publication_preflight_response`, then run:
 
 ```bash
 node bin/ev-ultra-review.mjs prepare-publication-response \
@@ -189,7 +199,7 @@ node bin/ev-ultra-review.mjs submit-publication <run-id> \
   --artifact /tmp/publication-response.json
 ```
 
-EV validates the packet epoch/token, response digest, fresh head/title, complete action ordering, exact actor/body, and lease interval before committing results. An ambiguous `unknown` result emits a rotated `recovery_scan_only` packet. The capability must scan for the authenticated marker and cannot create a comment from that recovery packet. Actual availability depends on the installed host capability and lease provider; missing capabilities block without a write.
+EV validates and durably records the lease and complete scan before it creates `publication-execution-packet.json`. That write-capable packet contains exactly one action and binds the preflight packet/response, lease attestation, action index, epoch, and fencing token. Pass it unchanged to the capability, prepare its `publication_execution_response`, and submit again. A successful action causes a fresh fenced preflight before the next action. An ambiguous scan or `unknown` write result emits a rotated `recovery_scan_only` preflight, which can adopt an exact authenticated actor/body match but can never authorize creation. Stale packets and responses are rejected before a ledger append. Actual availability depends on the installed host capability and qualified shared lease provider; missing capabilities block without a write.
 
 ## Run artifacts
 

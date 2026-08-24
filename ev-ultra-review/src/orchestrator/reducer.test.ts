@@ -95,12 +95,24 @@ describe("workflow reducer", () => {
       state,
       event(12, "e11", "publication_approved", "publication", ["approval"])
     )
-    state = reduceEvent(state, event(13, "e12", "publication_requested", "publication", ["packet"]))
     state = reduceEvent(
       state,
-      event(14, "e13", "publication_comment_completed", "publication", ["remote"])
+      event(13, "e12", "publication_preflight_requested", "publication", ["scan"])
     )
-    state = reduceEvent(state, event(15, "e14", "publication_completed", "publication", ["result"]))
+    state = reduceEvent(
+      state,
+      event(14, "e13", "publication_lease_acquired", "publication", ["lease"])
+    )
+    state = reduceEvent(
+      state,
+      event(15, "e14", "publication_preflight_completed", "publication", ["scan-result"])
+    )
+    state = reduceEvent(state, event(16, "e15", "publication_requested", "publication", ["packet"]))
+    state = reduceEvent(
+      state,
+      event(17, "e16", "publication_comment_completed", "publication", ["remote"])
+    )
+    state = reduceEvent(state, event(18, "e17", "publication_completed", "publication", ["result"]))
 
     expect(state.publication).toMatchObject({ status: "completed", completedActions: 1 })
   })

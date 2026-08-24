@@ -45,7 +45,7 @@ The generated shims delegate to the same compiled ownership implementations as t
 
 The `ev-reviewer` agent may use Jira and Bitbucket capabilities already exposed by its host. It invokes the deterministic EV CLI for workflow transitions and ledger writes. Prompts and skills improve discovery and behavior, but they are not trusted as proof that a step ran.
 
-Interactive publication uses the same semantic handoff in both harnesses. EV prepares the exact approved HMAC-signed execution packet; the existing Bitbucket capability owns credentials, shared-lease acquisition, fresh-state/comment pagination, and exact packet execution. It returns a credential-free strict response for EV to validate and commit. The agent cannot create an approval, edit the packet, or retry an ambiguous write; an `unknown` result can continue only through EV's fenced scan-only recovery packet.
+Interactive publication uses the same semantic handoff in both harnesses. EV first prepares an exact approved read-only preflight packet; the existing Bitbucket capability owns credentials, shared-lease acquisition, fresh-state/comment pagination, and its credential-free response. EV records that lease before emitting one exact HMAC-signed action packet. The agent cannot create an approval, edit either packet, or retry an ambiguous write; an `unknown` result can continue only through EV's fenced scan-only recovery preflight.
 
 ## References
 

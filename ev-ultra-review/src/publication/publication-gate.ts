@@ -11,6 +11,9 @@ export interface PublicationIdentity {
   markerKeyHandleId: string
   trustSource: "interactive_credential_broker" | "automation_policy_broker"
   provenanceArtifactId: string
+  trustPolicyDigest?: string
+  trustArtifactId?: string
+  approvalAuthorityId?: string
   identityDigest: string
 }
 
@@ -181,6 +184,8 @@ export class PublicationGate {
         JSON.stringify(authority.payloadDigests) !==
           JSON.stringify(intent.actions.map((action) => action.payloadDigest)) ||
         authority.publicationIdentityDigest !== identity.identityDigest ||
+        (identity.approvalAuthorityId !== undefined &&
+          authority.userProvenanceArtifactId !== identity.approvalAuthorityId) ||
         new Date(authority.expiresAt) <= new Date() ||
         this.consumedNonces.has(authority.nonce)
       ) {

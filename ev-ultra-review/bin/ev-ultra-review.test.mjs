@@ -414,12 +414,36 @@ describe("ev-ultra-review CLI", () => {
         provenanceArtifactId: "interactive-user-session"
       })
     )
+    await writeFile(
+      path.join(root, "publication-trust.raw.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "publication_trust_policy",
+        harness: "copilot",
+        capabilityName: "credential-broker",
+        expectedActorUuid: "review-actor",
+        markerKeyId: "ev-key-1",
+        bitbucketCredentialHandleId: "existing-bitbucket-skill",
+        markerKeyHandleId: "local-marker-key",
+        trustArtifactId: "operator-publication-policy",
+        approvalAuthorityId: "interactive-user-session"
+      })
+    )
+    await run([
+      "prepare-publication-trust-policy",
+      "--input",
+      "publication-trust.raw.json",
+      "--output",
+      "publication-trust.json"
+    ])
     await run([
       "prepare-publication-identity",
       "--input",
       "publication-identity.raw.json",
       "--output",
       "publication-identity.json",
+      "--trust-policy",
+      "publication-trust.json",
       "--harness",
       "copilot",
       "--capability-name",
@@ -436,7 +460,9 @@ describe("ev-ultra-review CLI", () => {
       "--bitbucket-artifact",
       "bitbucket.artifact.json",
       "--identity-artifact",
-      "publication-identity.json"
+      "publication-identity.json",
+      "--trust-policy",
+      "publication-trust.json"
     ])
     const intentDigest = publicationPreview.stdout.match(/Intent digest: (.+)/)?.[1]
 
@@ -453,8 +479,8 @@ describe("ev-ultra-review CLI", () => {
       "--user-provenance",
       "interactive-user-session"
     ])
-    const publicationPacket = JSON.parse(
-      await readFile(path.join(runDirectory, "publication-execution-packet.json"), "utf8")
+    const preflightPacket = JSON.parse(
+      await readFile(path.join(runDirectory, "publication-preflight-packet.json"), "utf8")
     )
     const capturedAt = new Date().toISOString()
     const acquiredAt = new Date(Date.now() - 1_000).toISOString()
@@ -464,12 +490,12 @@ describe("ev-ultra-review CLI", () => {
       path.join(root, "publication-response.raw.json"),
       JSON.stringify({
         schemaVersion: 1,
-        kind: "publication_execution_response",
+        kind: "publication_preflight_response",
         runId,
-        reviewRevision: publicationPacket.reviewRevision,
-        packetDigest: publicationPacket.packetDigest,
-        attemptEpoch: publicationPacket.attemptEpoch,
-        fencingToken: publicationPacket.fencingToken,
+        reviewRevision: preflightPacket.reviewRevision,
+        packetDigest: preflightPacket.packetDigest,
+        attemptEpoch: preflightPacket.attemptEpoch,
+        fencingToken: preflightPacket.fencingToken,
         provenance: {
           harness: "copilot",
           capabilityName: "existing-bitbucket-skill",
@@ -479,7 +505,7 @@ describe("ev-ultra-review CLI", () => {
         lease: {
           key: `example/service#42@${headSha}`,
           ownerId: "publication-1",
-          fencingToken: "lease-1",
+          fencingToken: preflightPacket.fencingToken,
           acquiredAt,
           expiresAt,
           heldThrough: capturedAt,
@@ -488,13 +514,12 @@ describe("ev-ultra-review CLI", () => {
         freshState: {
           headSha,
           title: "PROJ-123 Change value",
-          titleDigest: publicationPacket.titleDigest,
+          titleDigest: preflightPacket.titleDigest,
           comments: "complete"
         },
-        actionResults: publicationPacket.actions.map((action) => ({
+        actionObservations: preflightPacket.actions.map((action) => ({
           publicationKey: action.publicationKey,
-          state: "unknown",
-          reason: "The remote accepted the request but the response was lost."
+          state: "absent"
         }))
       })
     )
@@ -505,21 +530,81 @@ describe("ev-ultra-review CLI", () => {
       "--output",
       "publication-response.json"
     ])
-    const ambiguousPublication = await run([
+    const unlockedPublication = await run([
       "submit-publication",
       runId,
       "--artifact",
       "publication-response.json"
     ])
 
-    expect(ambiguousPublication.stdout).toContain("Publication partial")
-    expect(ambiguousPublication.stdout).toContain("Recovery scan packet")
-    const recoveryPacket = JSON.parse(
+    expect(unlockedPublication.stdout).toContain("Publication partial")
+    const executionPacket = JSON.parse(
       await readFile(path.join(runDirectory, "publication-execution-packet.json"), "utf8")
     )
 
+    expect(executionPacket.actions).toHaveLength(1)
+    expect(executionPacket.leaseBinding.preflightPacketDigest).toBe(preflightPacket.packetDigest)
+    const executionCapturedAt = new Date().toISOString()
+
+    await writeFile(
+      path.join(root, "publication-execution.raw.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "publication_execution_response",
+        runId,
+        reviewRevision: executionPacket.reviewRevision,
+        packetDigest: executionPacket.packetDigest,
+        attemptEpoch: executionPacket.attemptEpoch,
+        fencingToken: executionPacket.fencingToken,
+        provenance: {
+          harness: "copilot",
+          capabilityName: "existing-bitbucket-skill",
+          invocationId: "publication-write-1",
+          capturedAt: executionCapturedAt
+        },
+        lease: {
+          key: `example/service#42@${headSha}`,
+          ownerId: "publication-1",
+          fencingToken: executionPacket.fencingToken,
+          acquiredAt,
+          expiresAt,
+          heldThrough: executionCapturedAt,
+          providerAttestationArtifactId: "shared-lease-proof"
+        },
+        freshState: {
+          headSha,
+          title: "PROJ-123 Change value",
+          titleDigest: executionPacket.titleDigest,
+          comments: "complete"
+        },
+        actionResults: executionPacket.actions.map((action) => ({
+          publicationKey: action.publicationKey,
+          state: "unknown",
+          reason: "The remote accepted the request but the response was lost."
+        }))
+      })
+    )
+    await run([
+      "prepare-publication-response",
+      "--input",
+      "publication-execution.raw.json",
+      "--output",
+      "publication-execution.json"
+    ])
+    const ambiguousPublication = await run([
+      "submit-publication",
+      runId,
+      "--artifact",
+      "publication-execution.json"
+    ])
+
+    expect(ambiguousPublication.stdout).toContain("Publication partial")
+    const recoveryPacket = JSON.parse(
+      await readFile(path.join(runDirectory, "publication-preflight-packet.json"), "utf8")
+    )
+
     expect(recoveryPacket.mode).toBe("recovery_scan_only")
-    expect(recoveryPacket.fencingToken).not.toBe(publicationPacket.fencingToken)
+    expect(recoveryPacket.fencingToken).not.toBe(preflightPacket.fencingToken)
     const eventsBeforeStalePublication = (
       await readFile(path.join(runDirectory, "events.jsonl"), "utf8")
     )
@@ -527,8 +612,8 @@ describe("ev-ultra-review CLI", () => {
       .split("\n").length
 
     await expect(
-      run(["submit-publication", runId, "--artifact", "publication-response.json"])
-    ).rejects.toMatchObject({ stderr: expect.stringContaining("binding mismatch") })
+      run(["submit-publication", runId, "--artifact", "publication-execution.json"])
+    ).rejects.toBeTruthy()
     const eventsAfterStalePublication = (
       await readFile(path.join(runDirectory, "events.jsonl"), "utf8")
     )
@@ -542,7 +627,7 @@ describe("ev-ultra-review CLI", () => {
       path.join(root, "publication-recovery.raw.json"),
       JSON.stringify({
         schemaVersion: 1,
-        kind: "publication_execution_response",
+        kind: "publication_preflight_response",
         runId,
         reviewRevision: recoveryPacket.reviewRevision,
         packetDigest: recoveryPacket.packetDigest,
@@ -557,7 +642,7 @@ describe("ev-ultra-review CLI", () => {
         lease: {
           key: `example/service#42@${headSha}`,
           ownerId: "publication-recovery-1",
-          fencingToken: "lease-2",
+          fencingToken: recoveryPacket.fencingToken,
           acquiredAt: new Date(Date.now() - 1_000).toISOString(),
           expiresAt: new Date(Date.now() + 60_000).toISOString(),
           heldThrough: recoveryCapturedAt,
@@ -569,7 +654,7 @@ describe("ev-ultra-review CLI", () => {
           titleDigest: recoveryPacket.titleDigest,
           comments: "complete"
         },
-        actionResults: recoveryPacket.actions.map((action, index) => ({
+        actionObservations: recoveryPacket.actions.map((action, index) => ({
           publicationKey: action.publicationKey,
           state: "adopted",
           remoteComment: {

@@ -32,7 +32,17 @@ export interface ReviewState {
   stale: boolean
   cancelled: boolean
   publication: {
-    status: "none" | "prepared" | "approved" | "requested" | "completed" | "partial" | "failed"
+    status:
+      | "none"
+      | "prepared"
+      | "approved"
+      | "preflight_requested"
+      | "preflight_leased"
+      | "preflight_validated"
+      | "execution_requested"
+      | "completed"
+      | "partial"
+      | "failed"
     completedActions: number
     adoptedActions: number
     unknownActions: number

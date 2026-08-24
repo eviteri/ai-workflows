@@ -24,12 +24,16 @@ import {
   prepareIntent
 } from "../publication/publication-gate.js"
 import {
+  createLeaseBoundExecutionPacket,
   createPublicationExecutionPacket,
   createPublicationExecutionResponse,
   createPublicationIdentityArtifact,
+  createPublicationPreflightPacket,
+  createPublicationPreflightResponse,
   publicationIdentityFromArtifact,
-  renewPublicationExecutionPacket,
-  validatePublicationExecutionResponse
+  renewPublicationPreflightPacket,
+  validatePublicationExecutionResponse,
+  validatePublicationPreflightResponse
 } from "../publication/publication-handoff.js"
 import type { ReviewResult } from "../review/renderer.js"
 
@@ -174,7 +178,10 @@ const publicationFixture = () => {
       bitbucketCredentialHandleId: "bitbucket-handle",
       markerKeyHandleId: "marker-handle",
       trustSource: "interactive_credential_broker",
-      provenanceArtifactId: "identity-proof"
+      provenanceArtifactId: "identity-proof",
+      trustPolicyDigest: "f".repeat(64),
+      trustArtifactId: "operator-policy",
+      approvalAuthorityId: "local-user"
     })
   )
   const intent = prepareIntent(
@@ -184,7 +191,7 @@ const publicationFixture = () => {
     identity
   )
   const approval = createInteractiveApproval(intent, identity, 300_000, "eval-user")
-  const packet = createPublicationExecutionPacket({
+  const template = createPublicationExecutionPacket({
     runId: review.runId,
     reviewRevision: 1,
     harness: "copilot",
@@ -193,8 +200,44 @@ const publicationFixture = () => {
     identity,
     markerKey: Buffer.alloc(32, 7)
   })
+  const preflight = createPublicationPreflightPacket({ execution: template })
+  const preflightResponse = createPublicationPreflightResponse({
+    schemaVersion: 1,
+    kind: "publication_preflight_response",
+    runId: preflight.runId,
+    reviewRevision: preflight.reviewRevision,
+    packetDigest: preflight.packetDigest,
+    attemptEpoch: preflight.attemptEpoch,
+    fencingToken: preflight.fencingToken,
+    provenance: {
+      harness: "copilot",
+      capabilityName: "bitbucket-comments",
+      invocationId: "preflight-1",
+      capturedAt: "2026-08-23T00:01:00.000Z"
+    },
+    lease: {
+      key: `eval/repository#1@${preflight.headSha}`,
+      ownerId: "owner",
+      fencingToken: preflight.fencingToken,
+      acquiredAt: "2026-08-23T00:00:00.000Z",
+      expiresAt: "2026-08-23T00:02:00.000Z",
+      heldThrough: "2026-08-23T00:01:01.000Z",
+      providerAttestationArtifactId: "lease-proof"
+    },
+    freshState: {
+      headSha: preflight.headSha,
+      title: "Eval title",
+      titleDigest: preflight.titleDigest,
+      comments: "complete"
+    },
+    actionObservations: preflight.actions.map((action) => ({
+      publicationKey: action.publicationKey,
+      state: "absent" as const
+    }))
+  })
+  const packet = createLeaseBoundExecutionPacket(preflight, preflightResponse)
 
-  return { identity, intent, approval, packet }
+  return { identity, intent, approval, packet, preflight, preflightResponse }
 }
 
 const scenarioDefinitions: Array<{
@@ -466,7 +509,7 @@ const scenarioDefinitions: Array<{
         lease: {
           key: `eval/repository#1@${packet.headSha}`,
           ownerId: "owner",
-          fencingToken: "lease-1",
+          fencingToken: packet.fencingToken,
           acquiredAt: "2026-08-23T00:00:00.000Z",
           expiresAt: "2026-08-23T00:02:00.000Z",
           heldThrough: "2026-08-23T00:01:01.000Z",
@@ -497,17 +540,64 @@ const scenarioDefinitions: Array<{
     }
   },
   {
+    scenarioId: "publication-head-title-drift-rejected",
+    category: "publication",
+    run: () => {
+      const { identity, preflight, preflightResponse } = publicationFixture()
+      const { responseDigest: _responseDigest, ...base } = preflightResponse
+      const response = createPublicationPreflightResponse({
+        ...base,
+        freshState: { ...base.freshState, headSha: "a".repeat(40), title: "Other title" }
+      })
+
+      expectThrows(() =>
+        validatePublicationPreflightResponse(preflight, response, identity.expectedActorUuid)
+      )
+    }
+  },
+  {
+    scenarioId: "publication-expired-lease-rejected",
+    category: "publication",
+    run: () => {
+      const { identity, preflight, preflightResponse } = publicationFixture()
+      const { responseDigest: _responseDigest, ...base } = preflightResponse
+      const response = createPublicationPreflightResponse({
+        ...base,
+        provenance: { ...base.provenance, capturedAt: "2026-08-23T00:03:00.000Z" },
+        lease: {
+          ...base.lease,
+          expiresAt: "2026-08-23T00:02:00.000Z",
+          heldThrough: "2026-08-23T00:02:00.000Z"
+        }
+      })
+
+      expectThrows(() =>
+        validatePublicationPreflightResponse(preflight, response, identity.expectedActorUuid)
+      )
+    }
+  },
+  {
+    scenarioId: "publication-incomplete-scan-rejected",
+    category: "publication",
+    run: () => {
+      const { preflightResponse } = publicationFixture()
+      const { responseDigest: _responseDigest, ...base } = preflightResponse
+
+      expectThrows(() => createPublicationPreflightResponse({ ...base, actionObservations: [] }))
+    }
+  },
+  {
     scenarioId: "publication-recovery-is-scan-only-and-fenced",
     category: "publication",
     run: () => {
-      const { packet } = publicationFixture()
-      const recovery = renewPublicationExecutionPacket(packet)
+      const { preflight } = publicationFixture()
+      const recovery = renewPublicationPreflightPacket(preflight, [], "recovery_scan_only")
 
       if (
         recovery.mode !== "recovery_scan_only" ||
-        recovery.attemptEpoch !== packet.attemptEpoch + 1 ||
-        recovery.fencingToken === packet.fencingToken ||
-        recovery.packetDigest === packet.packetDigest
+        recovery.attemptEpoch !== preflight.attemptEpoch + 1 ||
+        recovery.fencingToken === preflight.fencingToken ||
+        recovery.packetDigest === preflight.packetDigest
       ) {
         throw new Error("Publication recovery did not rotate its fenced scan-only packet")
       }

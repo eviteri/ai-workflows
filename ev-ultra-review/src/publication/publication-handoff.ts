@@ -33,7 +33,10 @@ const identityBaseSchema = z
     bitbucketCredentialHandleId: z.string().min(1).max(256),
     markerKeyHandleId: z.string().min(1).max(256),
     trustSource: z.literal("interactive_credential_broker"),
-    provenanceArtifactId: z.string().min(1).max(512)
+    provenanceArtifactId: z.string().min(1).max(512),
+    trustPolicyDigest: digestSchema,
+    trustArtifactId: z.string().min(1).max(512),
+    approvalAuthorityId: z.string().min(1).max(512)
   })
   .strict()
 
@@ -74,7 +77,10 @@ export const publicationIdentityFromArtifact = (
     bitbucketCredentialHandleId: artifact.bitbucketCredentialHandleId,
     markerKeyHandleId: artifact.markerKeyHandleId,
     trustSource: artifact.trustSource,
-    provenanceArtifactId: artifact.provenanceArtifactId
+    provenanceArtifactId: artifact.provenanceArtifactId,
+    trustPolicyDigest: artifact.trustPolicyDigest,
+    trustArtifactId: artifact.trustArtifactId,
+    approvalAuthorityId: artifact.approvalAuthorityId
   }
 
   return {
@@ -123,7 +129,16 @@ const executionPacketBaseSchema = z
       .strict(),
     headSha: z.string().regex(/^[a-f0-9]{7,64}$/u),
     titleDigest: digestSchema,
-    actions: z.array(executionActionSchema).min(1)
+    actions: z.array(executionActionSchema).min(1),
+    leaseBinding: z
+      .object({
+        preflightPacketDigest: digestSchema,
+        preflightResponseDigest: digestSchema,
+        leaseAttestationDigest: digestSchema,
+        actionIndex: z.number().int().nonnegative()
+      })
+      .strict()
+      .optional()
   })
   .strict()
 
@@ -305,11 +320,20 @@ export const validatePublicationExecutionResponse = (
 
   if (
     response.lease.key !== expectedLeaseKey ||
+    (packet.leaseBinding && response.lease.fencingToken !== packet.fencingToken) ||
     new Date(response.lease.acquiredAt) > new Date(response.lease.heldThrough) ||
     new Date(response.lease.heldThrough) > new Date(response.lease.expiresAt) ||
     new Date(response.lease.heldThrough) < new Date(response.provenance.capturedAt)
   ) {
     throw new Error("Publication lease attestation mismatch")
+  }
+
+  if (!packet.leaseBinding) {
+    throw new Error("Publication execution packet is not bound to a recorded preflight lease")
+  }
+
+  if (packet.leaseBinding.leaseAttestationDigest !== leaseBindingDigest(response.lease)) {
+    throw new Error("Publication execution response substituted the preflight lease")
   }
 
   const expectedKeys = packet.actions.map((action) => action.publicationKey)
@@ -369,5 +393,311 @@ export const renewPublicationExecutionPacket = (
   return publicationExecutionPacketSchema.parse({
     ...renewed,
     packetDigest: canonicalDigest.json("ev.publication-execution-packet.v1", renewed)
+  })
+}
+
+const preflightPacketBaseSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal("publication_preflight_packet"),
+    permission: z.literal("read_only"),
+    runId: z.string().min(1),
+    reviewRevision: z.number().int().positive(),
+    harness: harnessSchema,
+    attemptEpoch: z.number().int().positive().max(12),
+    fencingToken: fencingTokenSchema,
+    mode: z.enum(["create_or_adopt", "recovery_scan_only"]),
+    intentDigest: digestSchema,
+    approvalDigest: digestSchema,
+    publicationIdentityDigest: digestSchema,
+    destination: z
+      .object({
+        workspace: z.string().min(1),
+        repository: z.string().min(1),
+        pullRequestId: z.number().int().positive()
+      })
+      .strict(),
+    headSha: z.string().regex(/^[a-f0-9]{7,64}$/u),
+    titleDigest: digestSchema,
+    completedPublicationKeys: z.array(digestSchema),
+    actions: z.array(executionActionSchema).min(1)
+  })
+  .strict()
+
+export const publicationPreflightPacketSchema = preflightPacketBaseSchema
+  .extend({ packetDigest: digestSchema })
+  .strict()
+
+export type PublicationPreflightPacket = z.infer<typeof publicationPreflightPacketSchema>
+
+export const createPublicationPreflightPacket = (input: {
+  execution: PublicationExecutionPacket
+  completedPublicationKeys?: string[]
+  mode?: "create_or_adopt" | "recovery_scan_only"
+  attemptEpoch?: number
+}): PublicationPreflightPacket => {
+  const completedPublicationKeys = [...new Set(input.completedPublicationKeys ?? [])]
+
+  if (
+    completedPublicationKeys.some(
+      (key) => !input.execution.actions.some((action) => action.publicationKey === key)
+    )
+  ) {
+    throw new Error("Publication preflight completion set contains an unknown action")
+  }
+
+  const base = preflightPacketBaseSchema.parse({
+    schemaVersion: 1,
+    kind: "publication_preflight_packet",
+    permission: "read_only",
+    runId: input.execution.runId,
+    reviewRevision: input.execution.reviewRevision,
+    harness: input.execution.harness,
+    attemptEpoch: input.attemptEpoch ?? input.execution.attemptEpoch,
+    fencingToken: randomUUID(),
+    mode: input.mode ?? "create_or_adopt",
+    intentDigest: input.execution.intentDigest,
+    approvalDigest: input.execution.approvalDigest,
+    publicationIdentityDigest: input.execution.publicationIdentityDigest,
+    destination: input.execution.destination,
+    headSha: input.execution.headSha,
+    titleDigest: input.execution.titleDigest,
+    completedPublicationKeys,
+    actions: input.execution.actions
+  })
+
+  return publicationPreflightPacketSchema.parse({
+    ...base,
+    packetDigest: canonicalDigest.json("ev.publication-preflight-packet.v1", base)
+  })
+}
+
+const preflightObservationSchema = z
+  .object({
+    publicationKey: digestSchema,
+    state: z.enum(["absent", "adopted", "ambiguous"]),
+    remoteComment: z
+      .object({
+        id: z.string().min(1).max(256),
+        actorUuid: z.string().min(1).max(256),
+        body: z.string().min(1).max(110_000)
+      })
+      .strict()
+      .optional(),
+    reason: z.string().min(1).max(2_000).optional()
+  })
+  .strict()
+
+const preflightResponseBaseSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal("publication_preflight_response"),
+    runId: z.string().min(1),
+    reviewRevision: z.number().int().positive(),
+    packetDigest: digestSchema,
+    attemptEpoch: z.number().int().positive().max(12),
+    fencingToken: fencingTokenSchema,
+    provenance: provenanceSchema,
+    lease: executionResponseBaseSchema.shape.lease,
+    freshState: executionResponseBaseSchema.shape.freshState,
+    actionObservations: z.array(preflightObservationSchema).min(1)
+  })
+  .strict()
+
+export const publicationPreflightResponseSchema = preflightResponseBaseSchema
+  .extend({ responseDigest: digestSchema })
+  .strict()
+
+export type PublicationPreflightResponse = z.infer<typeof publicationPreflightResponseSchema>
+
+const leaseBindingDigest = (
+  lease: z.infer<typeof executionResponseBaseSchema.shape.lease>
+): string =>
+  canonicalDigest.json("ev.publication-lease-binding.v1", {
+    key: lease.key,
+    ownerId: lease.ownerId,
+    fencingToken: lease.fencingToken,
+    acquiredAt: lease.acquiredAt,
+    expiresAt: lease.expiresAt,
+    providerAttestationArtifactId: lease.providerAttestationArtifactId
+  })
+
+export const createPublicationPreflightResponse = (
+  value: z.input<typeof preflightResponseBaseSchema>
+): PublicationPreflightResponse => {
+  const parsed = preflightResponseBaseSchema.parse(value)
+
+  return publicationPreflightResponseSchema.parse({
+    ...parsed,
+    responseDigest: canonicalDigest.json("ev.publication-preflight-response.v1", parsed)
+  })
+}
+
+const assertFreshStateAndLease = (
+  packet: Pick<
+    PublicationPreflightPacket,
+    "destination" | "headSha" | "titleDigest" | "fencingToken"
+  >,
+  response: Pick<PublicationPreflightResponse, "freshState" | "lease" | "provenance">
+): void => {
+  if (
+    response.freshState.headSha !== packet.headSha ||
+    response.freshState.titleDigest !== packet.titleDigest ||
+    decideJiraTitle(response.freshState.title).titleDigest !== packet.titleDigest
+  ) {
+    throw new Error("Publication preflight reports stale PR state")
+  }
+
+  const expectedLeaseKey = `${packet.destination.workspace}/${packet.destination.repository}#${packet.destination.pullRequestId}@${packet.headSha}`
+
+  if (
+    response.lease.key !== expectedLeaseKey ||
+    response.lease.fencingToken !== packet.fencingToken ||
+    new Date(response.lease.acquiredAt) > new Date(response.provenance.capturedAt) ||
+    new Date(response.provenance.capturedAt) > new Date(response.lease.expiresAt) ||
+    new Date(response.lease.heldThrough) < new Date(response.provenance.capturedAt) ||
+    new Date(response.lease.heldThrough) > new Date(response.lease.expiresAt)
+  ) {
+    throw new Error("Publication preflight lease attestation mismatch")
+  }
+}
+
+export const validatePublicationPreflightResponse = (
+  packet: PublicationPreflightPacket,
+  value: unknown,
+  expectedActorUuid: string
+): PublicationPreflightResponse => {
+  const response = publicationPreflightResponseSchema.parse(value)
+  const { responseDigest, ...base } = response
+
+  if (responseDigest !== canonicalDigest.json("ev.publication-preflight-response.v1", base)) {
+    throw new Error("Publication preflight response digest mismatch")
+  }
+
+  if (
+    response.runId !== packet.runId ||
+    response.reviewRevision !== packet.reviewRevision ||
+    response.packetDigest !== packet.packetDigest ||
+    response.attemptEpoch !== packet.attemptEpoch ||
+    response.fencingToken !== packet.fencingToken ||
+    response.provenance.harness !== packet.harness
+  ) {
+    throw new Error("Publication preflight response binding mismatch")
+  }
+
+  assertFreshStateAndLease(packet, response)
+  const expectedKeys = packet.actions.map((action) => action.publicationKey)
+  const actualKeys = response.actionObservations.map((item) => item.publicationKey)
+
+  if (
+    new Set(actualKeys).size !== actualKeys.length ||
+    JSON.stringify(actualKeys) !== JSON.stringify(expectedKeys)
+  ) {
+    throw new Error("Publication preflight observation completeness or order mismatch")
+  }
+
+  for (const observation of response.actionObservations) {
+    const action = packet.actions.find(
+      (candidate) => candidate.publicationKey === observation.publicationKey
+    ) as (typeof packet.actions)[number]
+
+    if (observation.state === "adopted") {
+      if (
+        !observation.remoteComment ||
+        observation.remoteComment.actorUuid !== expectedActorUuid ||
+        observation.remoteComment.body !== action.transmittedBody ||
+        observation.reason
+      ) {
+        throw new Error("Publication preflight adopted comment actor or body mismatch")
+      }
+    } else if (
+      observation.remoteComment ||
+      (observation.state === "ambiguous" && !observation.reason)
+    ) {
+      throw new Error("Publication preflight observation evidence mismatch")
+    }
+
+    if (
+      packet.completedPublicationKeys.includes(observation.publicationKey) &&
+      observation.state !== "adopted"
+    ) {
+      throw new Error("Previously completed publication action disappeared from the complete scan")
+    }
+  }
+
+  return response
+}
+
+export const createLeaseBoundExecutionPacket = (
+  preflight: PublicationPreflightPacket,
+  response: PublicationPreflightResponse
+): PublicationExecutionPacket => {
+  const unresolved = response.actionObservations.find(
+    (observation) =>
+      observation.state === "absent" &&
+      !preflight.completedPublicationKeys.includes(observation.publicationKey)
+  )
+
+  if (preflight.mode === "recovery_scan_only" || !unresolved) {
+    throw new Error("Read-only publication preflight does not authorize a write action")
+  }
+
+  const actionIndex = preflight.actions.findIndex(
+    (action) => action.publicationKey === unresolved.publicationKey
+  )
+  const leaseAttestationDigest = leaseBindingDigest(response.lease)
+  const base = executionPacketBaseSchema.parse({
+    schemaVersion: 1,
+    kind: "publication_execution_packet",
+    runId: preflight.runId,
+    reviewRevision: preflight.reviewRevision,
+    harness: preflight.harness,
+    attemptEpoch: preflight.attemptEpoch,
+    fencingToken: preflight.fencingToken,
+    mode: "create_or_adopt",
+    intentDigest: preflight.intentDigest,
+    approvalDigest: preflight.approvalDigest,
+    publicationIdentityDigest: preflight.publicationIdentityDigest,
+    destination: preflight.destination,
+    headSha: preflight.headSha,
+    titleDigest: preflight.titleDigest,
+    actions: [preflight.actions[actionIndex]],
+    leaseBinding: {
+      preflightPacketDigest: preflight.packetDigest,
+      preflightResponseDigest: response.responseDigest,
+      leaseAttestationDigest,
+      actionIndex
+    }
+  })
+
+  return publicationExecutionPacketSchema.parse({
+    ...base,
+    packetDigest: canonicalDigest.json("ev.publication-execution-packet.v1", base)
+  })
+}
+
+export const renewPublicationPreflightPacket = (
+  packet: PublicationPreflightPacket,
+  completedPublicationKeys: string[],
+  mode: "create_or_adopt" | "recovery_scan_only"
+): PublicationPreflightPacket => {
+  const attemptEpoch = packet.attemptEpoch + 1
+
+  if (attemptEpoch > 12) {
+    throw new Error("Publication preflight epoch ceiling exhausted")
+  }
+
+  const { packetDigest: _packetDigest, ...source } = packet
+  const base = preflightPacketBaseSchema.parse({
+    ...source,
+    attemptEpoch,
+    fencingToken: randomUUID(),
+    mode,
+    completedPublicationKeys: [...new Set(completedPublicationKeys)]
+  })
+
+  return publicationPreflightPacketSchema.parse({
+    ...base,
+    packetDigest: canonicalDigest.json("ev.publication-preflight-packet.v1", base)
   })
 }

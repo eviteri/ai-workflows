@@ -174,57 +174,95 @@ export const reduceEvent = (state: ReviewState, event: RunEvent): ReviewState =>
 
       next.publication.status = "approved"
       break
-    case "publication_requested":
-      if (!["approved", "partial"].includes(next.publication.status)) {
-        throw new InvalidTransition("Publication request requires approval or recovery")
+    case "publication_preflight_requested":
+      if (
+        !["approved", "partial", "preflight_validated", "execution_requested"].includes(
+          next.publication.status
+        )
+      ) {
+        throw new InvalidTransition("Publication preflight requires approval or partial progress")
       }
 
-      next.publication.status = "requested"
+      next.publication.status = "preflight_requested"
+      break
+    case "publication_preflight_completed":
+      if (next.publication.status !== "preflight_leased") {
+        throw new InvalidTransition("Publication preflight completion requires an active preflight")
+      }
+
+      next.publication.status = "preflight_validated"
+      break
+    case "publication_lease_acquired":
+      if (event.stepId === "publication") {
+        if (next.publication.status !== "preflight_requested") {
+          throw new InvalidTransition("Publication lease acquisition requires an active preflight")
+        }
+
+        next.publication.status = "preflight_leased"
+      }
+
+      break
+    case "publication_requested":
+      if (next.publication.status !== "preflight_validated") {
+        throw new InvalidTransition("Publication execution requires a completed preflight")
+      }
+
+      next.publication.status = "execution_requested"
       break
     case "publication_comment_completed":
-      if (next.publication.status !== "requested") {
+      if (next.publication.status !== "execution_requested") {
         throw new InvalidTransition("Completed publication action requires an active request")
       }
 
       next.publication.completedActions += 1
       break
     case "publication_action_adopted":
-      if (next.publication.status !== "requested") {
+      if (!["preflight_validated", "execution_requested"].includes(next.publication.status)) {
         throw new InvalidTransition("Adopted publication action requires an active request")
       }
 
       next.publication.adoptedActions += 1
       break
     case "publication_action_unknown":
-      if (next.publication.status !== "requested") {
+      if (!["preflight_validated", "execution_requested"].includes(next.publication.status)) {
         throw new InvalidTransition("Unknown publication action requires an active request")
       }
 
       next.publication.unknownActions += 1
       break
     case "publication_comment_blocked":
-      if (next.publication.status !== "requested") {
+      if (!["preflight_validated", "execution_requested"].includes(next.publication.status)) {
         throw new InvalidTransition("Blocked publication action requires an active request")
       }
 
       next.publication.blockedActions += 1
       break
     case "publication_completed":
-      if (next.publication.status !== "requested") {
+      if (!["preflight_validated", "execution_requested"].includes(next.publication.status)) {
         throw new InvalidTransition("Publication completion requires an active request")
       }
 
       next.publication.status = "completed"
       break
     case "publication_partial":
-      if (next.publication.status !== "requested") {
+      if (!["preflight_validated", "execution_requested"].includes(next.publication.status)) {
         throw new InvalidTransition("Partial publication requires an active request")
       }
 
       next.publication.status = "partial"
       break
     case "publication_failed":
-      if (!["prepared", "approved", "requested", "partial"].includes(next.publication.status)) {
+      if (
+        ![
+          "prepared",
+          "approved",
+          "preflight_requested",
+          "preflight_leased",
+          "preflight_validated",
+          "execution_requested",
+          "partial"
+        ].includes(next.publication.status)
+      ) {
         throw new InvalidTransition("Publication failure requires active publication work")
       }
 

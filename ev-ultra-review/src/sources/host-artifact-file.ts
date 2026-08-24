@@ -64,6 +64,20 @@ export const readBoundedJsonFile = async (file: string, cwd = process.cwd()): Pr
   }
 }
 
+export const readOwnerOnlyJsonFile = async (
+  file: string,
+  cwd = process.cwd()
+): Promise<unknown> => {
+  const resolved = path.resolve(cwd, file)
+  const metadata = await lstat(resolved)
+
+  if (!metadata.isFile() || metadata.isSymbolicLink() || (metadata.mode & 0o077) !== 0) {
+    throw new Error(`Trusted JSON file must be a regular non-symlink owner-only file: ${file}`)
+  }
+
+  return readBoundedJsonFile(file, cwd)
+}
+
 export const readOwnerOnlySecretFile = async (
   file: string,
   cwd = process.cwd()

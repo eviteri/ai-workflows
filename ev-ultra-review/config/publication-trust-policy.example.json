@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "kind": "publication_trust_policy",
+  "harness": "copilot",
+  "capabilityName": "existing-credential-broker",
+  "expectedActorUuid": "replace-with-bitbucket-actor-uuid",
+  "markerKeyId": "ev-marker-key-1",
+  "bitbucketCredentialHandleId": "existing-bitbucket-capability-handle",
+  "markerKeyHandleId": "local-marker-key-handle",
+  "trustArtifactId": "operator-publication-policy-v1",
+  "approvalAuthorityId": "operator-interactive-session"
+}

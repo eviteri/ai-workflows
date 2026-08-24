@@ -50,6 +50,6 @@ For real harness analysis, add `--prepare`, then follow the [worker handoff cont
 
 If EV reports `retry_same_step`, pass the recorded feedback artifact to the same role and resubmit within the durable budget. If a user challenges a finalized finding or authoritative Jira content changes, use the corresponding CLI command and continue from the newly emitted packet; never reuse an older revision response.
 
-For an explicit interactive publication request, follow the [publication handoff contract](references/publication-handoff.md). The coordinator may transfer only EV's exact execution packet and the credential-free capability response. It cannot approve for the user, edit a payload, supply a destination override, expose a marker key, or blind-retry an ambiguous write.
+For an explicit interactive publication request, follow the [publication handoff contract](references/publication-handoff.md). The coordinator may transfer only EV's exact read-only preflight or one-action execution packet and the matching credential-free capability response. It cannot approve for the user, edit a payload, supply a destination override, expose a marker key, or blind-retry an ambiguous write.
 
 Do not bypass a blocked CLI operation by manually creating run files or composing a review that claims EV completed.

@@ -61,15 +61,25 @@ import {
   type PublicationIntent
 } from "../publication/publication-gate.js"
 import {
+  createLeaseBoundExecutionPacket,
+  createPublicationPreflightPacket,
   createPublicationExecutionPacket,
   parsePublicationIdentityArtifact,
   publicationExecutionPacketSchema,
   publicationIdentityFromArtifact,
-  renewPublicationExecutionPacket,
+  publicationPreflightPacketSchema,
+  renewPublicationPreflightPacket,
+  validatePublicationPreflightResponse,
   validatePublicationExecutionResponse,
   type PublicationExecutionPacket,
-  type PublicationIdentityArtifact
+  type PublicationIdentityArtifact,
+  type PublicationPreflightPacket,
+  type PublicationPreflightResponse
 } from "../publication/publication-handoff.js"
+import {
+  assertTrustedPublicationIdentity,
+  parsePublicationTrustPolicy
+} from "../publication/publication-trust.js"
 
 interface PreparedReview {
   title: string
@@ -109,6 +119,12 @@ export interface PublicationSubmission {
   state: "completed" | "partial" | "failed"
   resultPath: string
   recoveryPacketPath?: string
+}
+
+export interface ResumedPublication {
+  packetPath?: string
+  packetDigest?: string
+  kind: "preflight" | "execution" | "completed"
 }
 
 const parseHostArtifactInput = (value: unknown): HostArtifact => {
@@ -316,7 +332,8 @@ export class ReviewService {
   async preparePublication(
     runId: string,
     freshBitbucketArtifact: unknown,
-    identityValue: unknown
+    identityValue: unknown,
+    trustPolicyValue: unknown
   ): Promise<PreparedPublication> {
     const state = await this.store.state(runId)
 
@@ -335,6 +352,9 @@ export class ReviewService {
     }
 
     const identityArtifact = parsePublicationIdentityArtifact(identityValue)
+    const trustPolicy = parsePublicationTrustPolicy(trustPolicyValue)
+
+    assertTrustedPublicationIdentity(trustPolicy, identityArtifact)
 
     if (hostArtifact.provenance.harness !== identityArtifact.provenance.harness) {
       throw new Error("Publication identity and fresh PR state must originate from one harness")
@@ -446,9 +466,11 @@ export class ReviewService {
       identityArtifact
     )
     const intentRecord = await this.store.putArtifact(runId, "publication-intent", intent)
+    const trustRecord = await this.store.putArtifact(runId, "publication-trust-policy", trustPolicy)
     const preparation = await this.store.putArtifact(runId, "publication-preparation", {
       intentArtifactId: intentRecord.artifactId,
       identityArtifactId: identityRecord.artifactId,
+      trustPolicyArtifactId: trustRecord.artifactId,
       freshStateArtifactId: hostRecord.artifactId,
       harness: identityArtifact.provenance.harness
     })
@@ -462,6 +484,7 @@ export class ReviewService {
         preparation.artifactId,
         intentRecord.artifactId,
         identityRecord.artifactId,
+        trustRecord.artifactId,
         hostRecord.artifactId
       ],
       payloadArtifactId: preparation.artifactId,
@@ -509,6 +532,12 @@ export class ReviewService {
       throw new Error("Approved intent digest does not match the prepared preview")
     }
 
+    if (userProvenanceArtifactId !== identity.approvalAuthorityId) {
+      throw new Error(
+        "Interactive approval authority is not pinned by the publication trust policy"
+      )
+    }
+
     const approval = createInteractiveApproval(intent, identity, 300_000, userProvenanceArtifactId)
     const authorization = new PublicationGate().approve(intent, identity, approval)
     const approvalRecord = await this.store.putArtifact(runId, "interactive-approval", approval)
@@ -528,7 +557,7 @@ export class ReviewService {
       payloadArtifactId: approvalRecord.artifactId,
       payloadDigest: approvalRecord.digest
     })
-    const packet = createPublicationExecutionPacket({
+    const executionTemplate = createPublicationExecutionPacket({
       runId,
       reviewRevision: state.reviewRevision,
       harness: preparation.value.harness,
@@ -537,10 +566,11 @@ export class ReviewService {
       identity,
       markerKey
     })
-    const packetRecord = await this.store.putArtifact(runId, "publication-execution-packet", packet)
+    const packet = createPublicationPreflightPacket({ execution: executionTemplate })
+    const packetRecord = await this.store.putArtifact(runId, "publication-preflight-packet", packet)
 
     await append({
-      type: "publication_requested",
+      type: "publication_preflight_requested",
       stepId: "publication",
       attempt: 1,
       attemptEpoch: packet.attemptEpoch,
@@ -549,22 +579,9 @@ export class ReviewService {
       payloadDigest: packetRecord.digest
     })
 
-    for (const action of packet.actions) {
-      await append({
-        type: "publication_action_started",
-        stepId: "publication",
-        subcheckId: action.publicationKey,
-        attempt: 1,
-        attemptEpoch: packet.attemptEpoch,
-        artifactIds: [packetRecord.artifactId],
-        payloadArtifactId: packetRecord.artifactId,
-        payloadDigest: packetRecord.digest
-      })
-    }
-
     const packetPath = await this.store.writeRunFile(
       runId,
-      "publication-execution-packet.json",
+      "publication-preflight-packet.json",
       `${JSON.stringify(packet, null, 2)}\n`
     )
 
@@ -574,15 +591,16 @@ export class ReviewService {
   async submitPublication(runId: string, responseValue: unknown): Promise<PublicationSubmission> {
     const state = await this.store.state(runId)
 
-    if (!state.finalized || state.stale || state.publication.status !== "requested") {
+    if (
+      !state.finalized ||
+      state.stale ||
+      !["preflight_requested", "preflight_leased", "execution_requested"].includes(
+        state.publication.status
+      )
+    ) {
       throw new Error("Publication submission requires a fresh active publication request")
     }
 
-    const packetRecord = await this.latestEventArtifact<PublicationExecutionPacket>(
-      runId,
-      "publication_requested"
-    )
-    const packet = publicationExecutionPacketSchema.parse(packetRecord.value)
     const preparation = await this.latestEventArtifact<{
       identityArtifactId: string
     }>(runId, "publication_prepared")
@@ -593,43 +611,464 @@ export class ReviewService {
     const identity = publicationIdentityFromArtifact(
       parsePublicationIdentityArtifact(identityRecord.value)
     )
-    const response = validatePublicationExecutionResponse(
+
+    if (state.publication.status === "preflight_requested") {
+      return this.submitPublicationPreflight(runId, responseValue, identity.expectedActorUuid)
+    }
+
+    return this.submitPublicationExecution(runId, responseValue, identity.expectedActorUuid)
+  }
+
+  async resumePublication(runId: string): Promise<ResumedPublication> {
+    const state = await this.store.state(runId)
+
+    if (state.publication.status !== "preflight_validated" || state.stale) {
+      throw new Error("Publication transition recovery requires a validated fresh preflight")
+    }
+
+    const packetRecord = await this.latestEventArtifact<PublicationPreflightPacket>(
+      runId,
+      "publication_preflight_requested"
+    )
+    const packet = publicationPreflightPacketSchema.parse(packetRecord.value)
+    const responseRecord = await this.latestEventArtifact<PublicationPreflightResponse>(
+      runId,
+      "publication_preflight_completed"
+    )
+    const leaseRecord = await this.latestEventArtifact<unknown>(runId, "publication_lease_acquired")
+    const preparation = await this.latestEventArtifact<{ identityArtifactId: string }>(
+      runId,
+      "publication_prepared"
+    )
+    const identityRecord = await this.store.getArtifact<PublicationIdentityArtifact>(
+      runId,
+      preparation.value.identityArtifactId
+    )
+    const identity = publicationIdentityFromArtifact(
+      parsePublicationIdentityArtifact(identityRecord.value)
+    )
+    const response = validatePublicationPreflightResponse(
       packet,
-      responseValue,
+      responseRecord.value,
       identity.expectedActorUuid
     )
+    const append = this.appender(runId, state.reviewRevision)
+
+    if (new Date(response.lease.expiresAt) <= new Date()) {
+      await append({
+        type: "publication_partial",
+        stepId: "publication",
+        attempt: packet.attemptEpoch,
+        attemptEpoch: packet.attemptEpoch,
+        artifactIds: [responseRecord.artifactId],
+        payloadArtifactId: responseRecord.artifactId,
+        payloadDigest: responseRecord.digest
+      })
+      const renewed = renewPublicationPreflightPacket(
+        packet,
+        packet.completedPublicationKeys,
+        packet.mode
+      )
+      const renewedRecord = await this.store.putArtifact(
+        runId,
+        "publication-preflight-packet",
+        renewed
+      )
+
+      await append({
+        type: "publication_preflight_requested",
+        stepId: "publication",
+        attempt: renewed.attemptEpoch,
+        attemptEpoch: renewed.attemptEpoch,
+        artifactIds: [renewedRecord.artifactId],
+        payloadArtifactId: renewedRecord.artifactId,
+        payloadDigest: renewedRecord.digest
+      })
+      const packetPath = await this.store.writeRunFile(
+        runId,
+        "publication-preflight-packet.json",
+        `${JSON.stringify(renewed, null, 2)}\n`
+      )
+
+      return { packetPath, packetDigest: renewed.packetDigest, kind: "preflight" }
+    }
+
+    const completedKeys = [...packet.completedPublicationKeys]
+    const relevantObservations = response.actionObservations.filter(
+      (observation) => !completedKeys.includes(observation.publicationKey)
+    )
+
+    for (const observation of relevantObservations.filter(
+      (item) => item.state === "adopted" || item.state === "ambiguous"
+    )) {
+      const eventType =
+        observation.state === "adopted"
+          ? "publication_action_adopted"
+          : "publication_action_unknown"
+      const priorEvent = [...(await this.store.events(runId))]
+        .reverse()
+        .find(
+          (event) =>
+            event.type === eventType &&
+            event.subcheckId === observation.publicationKey &&
+            event.attemptEpoch === packet.attemptEpoch
+        )
+
+      if (priorEvent) {
+        if (!priorEvent.artifactIds.includes(responseRecord.artifactId)) {
+          throw new Error("Recovered publication observation differs from the recorded response")
+        }
+
+        if (observation.state === "adopted") {
+          completedKeys.push(observation.publicationKey)
+        }
+
+        continue
+      }
+
+      const observationRecord = await this.store.putArtifact(
+        runId,
+        "publication-action-result",
+        observation
+      )
+
+      await append({
+        type: eventType,
+        stepId: "publication",
+        subcheckId: observation.publicationKey,
+        attempt: packet.attemptEpoch,
+        attemptEpoch: packet.attemptEpoch,
+        artifactIds: [observationRecord.artifactId, responseRecord.artifactId],
+        payloadArtifactId: observationRecord.artifactId,
+        payloadDigest: observationRecord.digest
+      })
+
+      if (observation.state === "adopted") {
+        completedKeys.push(observation.publicationKey)
+      }
+    }
+
+    if (relevantObservations.some((observation) => observation.state === "ambiguous")) {
+      const recovered = await this.finishPublicationAttempt({
+        runId,
+        packet,
+        responseDigest: response.responseDigest,
+        completedKeys,
+        state: "partial",
+        nextMode: "recovery_scan_only",
+        leaseRecordId: leaseRecord.artifactId
+      })
+      const packetPath = recovered.recoveryPacketPath
+
+      if (!packetPath) {
+        throw new Error("Recovered ambiguous publication did not emit a recovery preflight")
+      }
+
+      return {
+        packetPath,
+        packetDigest: (
+          await this.latestEventArtifact<PublicationPreflightPacket>(
+            runId,
+            "publication_preflight_requested"
+          )
+        ).value.packetDigest,
+        kind: "preflight"
+      }
+    }
+
+    if (completedKeys.length === packet.actions.length) {
+      await this.finishPublicationAttempt({
+        runId,
+        packet,
+        responseDigest: response.responseDigest,
+        completedKeys,
+        state: "completed",
+        leaseRecordId: leaseRecord.artifactId
+      })
+
+      return { kind: "completed" }
+    }
+
+    const execution = createLeaseBoundExecutionPacket(packet, response)
+    const executionRecord = await this.store.putArtifact(
+      runId,
+      "publication-execution-packet",
+      execution
+    )
+
+    await append({
+      type: "publication_requested",
+      stepId: "publication",
+      attempt: execution.attemptEpoch,
+      attemptEpoch: execution.attemptEpoch,
+      artifactIds: [executionRecord.artifactId, responseRecord.artifactId],
+      payloadArtifactId: executionRecord.artifactId,
+      payloadDigest: executionRecord.digest
+    })
+    const action = execution.actions[0]
+
+    if (!action) {
+      throw new Error("Recovered publication execution omitted its action")
+    }
+
+    await append({
+      type: "publication_action_started",
+      stepId: "publication",
+      subcheckId: action.publicationKey,
+      attempt: execution.attemptEpoch,
+      attemptEpoch: execution.attemptEpoch,
+      artifactIds: [executionRecord.artifactId],
+      payloadArtifactId: executionRecord.artifactId,
+      payloadDigest: executionRecord.digest
+    })
+    const packetPath = await this.store.writeRunFile(
+      runId,
+      "publication-execution-packet.json",
+      `${JSON.stringify(execution, null, 2)}\n`
+    )
+
+    return { packetPath, packetDigest: execution.packetDigest, kind: "execution" }
+  }
+
+  private async submitPublicationPreflight(
+    runId: string,
+    responseValue: unknown,
+    expectedActorUuid: string
+  ): Promise<PublicationSubmission> {
+    const state = await this.store.state(runId)
+    const packetRecord = await this.latestEventArtifact<PublicationPreflightPacket>(
+      runId,
+      "publication_preflight_requested"
+    )
+    const packet = publicationPreflightPacketSchema.parse(packetRecord.value)
+    const response = validatePublicationPreflightResponse(packet, responseValue, expectedActorUuid)
+    const responseRecord = await this.store.putArtifact(
+      runId,
+      "publication-preflight-response",
+      response
+    )
+    const leaseRecord = await this.store.putArtifact(runId, "publication-lease-attestation", {
+      ...response.lease,
+      preflightPacketDigest: packet.packetDigest,
+      preflightResponseDigest: response.responseDigest
+    })
+    const append = this.appender(runId, state.reviewRevision)
+
+    if (state.publication.status === "preflight_requested") {
+      await append({
+        type: "publication_lease_acquired",
+        stepId: "publication",
+        attempt: packet.attemptEpoch,
+        attemptEpoch: packet.attemptEpoch,
+        artifactIds: [leaseRecord.artifactId, responseRecord.artifactId],
+        payloadArtifactId: leaseRecord.artifactId,
+        payloadDigest: leaseRecord.digest
+      })
+    } else {
+      const leaseEvent = [...(await this.store.events(runId))]
+        .reverse()
+        .find((event) => event.type === "publication_lease_acquired")
+
+      if (!leaseEvent?.artifactIds.includes(responseRecord.artifactId)) {
+        throw new Error(
+          "Publication preflight resubmission differs from the recorded lease response"
+        )
+      }
+    }
+
+    await append({
+      type: "publication_preflight_completed",
+      stepId: "publication",
+      attempt: packet.attemptEpoch,
+      attemptEpoch: packet.attemptEpoch,
+      artifactIds: [responseRecord.artifactId],
+      payloadArtifactId: responseRecord.artifactId,
+      payloadDigest: responseRecord.digest
+    })
+
+    const newlyAdopted = response.actionObservations.filter(
+      (observation) =>
+        observation.state === "adopted" &&
+        !packet.completedPublicationKeys.includes(observation.publicationKey)
+    )
+
+    for (const observation of newlyAdopted) {
+      const resultRecord = await this.store.putArtifact(
+        runId,
+        "publication-action-result",
+        observation
+      )
+
+      await append({
+        type: "publication_action_adopted",
+        stepId: "publication",
+        subcheckId: observation.publicationKey,
+        attempt: packet.attemptEpoch,
+        attemptEpoch: packet.attemptEpoch,
+        artifactIds: [resultRecord.artifactId, responseRecord.artifactId],
+        payloadArtifactId: resultRecord.artifactId,
+        payloadDigest: resultRecord.digest
+      })
+    }
+
+    const completedKeys = [
+      ...new Set([
+        ...packet.completedPublicationKeys,
+        ...newlyAdopted.map((item) => item.publicationKey)
+      ])
+    ]
+    const ambiguous = response.actionObservations.filter(
+      (observation) =>
+        observation.state === "ambiguous" && !completedKeys.includes(observation.publicationKey)
+    )
+
+    if (ambiguous.length) {
+      for (const observation of ambiguous) {
+        const record = await this.store.putArtifact(runId, "publication-action-result", observation)
+
+        await append({
+          type: "publication_action_unknown",
+          stepId: "publication",
+          subcheckId: observation.publicationKey,
+          attempt: packet.attemptEpoch,
+          attemptEpoch: packet.attemptEpoch,
+          artifactIds: [record.artifactId, responseRecord.artifactId],
+          payloadArtifactId: record.artifactId,
+          payloadDigest: record.digest
+        })
+      }
+
+      return this.finishPublicationAttempt({
+        runId,
+        packet,
+        responseDigest: response.responseDigest,
+        completedKeys,
+        state: "partial",
+        nextMode: "recovery_scan_only",
+        leaseRecordId: leaseRecord.artifactId
+      })
+    }
+
+    if (completedKeys.length === packet.actions.length) {
+      return this.finishPublicationAttempt({
+        runId,
+        packet,
+        responseDigest: response.responseDigest,
+        completedKeys,
+        state: "completed",
+        leaseRecordId: leaseRecord.artifactId
+      })
+    }
+
+    const executionPacket = createLeaseBoundExecutionPacket(packet, response)
+    const executionRecord = await this.store.putArtifact(
+      runId,
+      "publication-execution-packet",
+      executionPacket
+    )
+
+    await append({
+      type: "publication_requested",
+      stepId: "publication",
+      attempt: packet.attemptEpoch,
+      attemptEpoch: packet.attemptEpoch,
+      artifactIds: [executionRecord.artifactId, leaseRecord.artifactId],
+      payloadArtifactId: executionRecord.artifactId,
+      payloadDigest: executionRecord.digest
+    })
+    const executionAction = executionPacket.actions[0]
+
+    if (!executionAction) {
+      throw new Error("Lease-bound publication packet omitted its action")
+    }
+
+    await append({
+      type: "publication_action_started",
+      stepId: "publication",
+      subcheckId: executionAction.publicationKey,
+      attempt: packet.attemptEpoch,
+      attemptEpoch: packet.attemptEpoch,
+      artifactIds: [executionRecord.artifactId],
+      payloadArtifactId: executionRecord.artifactId,
+      payloadDigest: executionRecord.digest
+    })
+    const packetPath = await this.store.writeRunFile(
+      runId,
+      "publication-execution-packet.json",
+      `${JSON.stringify(executionPacket, null, 2)}\n`
+    )
+    const progress = {
+      runId,
+      reviewRevision: state.reviewRevision,
+      state: "partial" as const,
+      completedPublicationKeys: completedKeys,
+      nextPacket: "execution",
+      packetDigest: executionPacket.packetDigest
+    }
+    const resultPath = await this.store.writeRunFile(
+      runId,
+      "publication-result.json",
+      `${JSON.stringify(progress, null, 2)}\n`
+    )
+
+    return { runId, state: "partial", resultPath, recoveryPacketPath: packetPath }
+  }
+
+  private async submitPublicationExecution(
+    runId: string,
+    responseValue: unknown,
+    expectedActorUuid: string
+  ): Promise<PublicationSubmission> {
+    const state = await this.store.state(runId)
+    const packetRecord = await this.latestEventArtifact<PublicationExecutionPacket>(
+      runId,
+      "publication_requested"
+    )
+    const packet = publicationExecutionPacketSchema.parse(packetRecord.value)
+    const response = validatePublicationExecutionResponse(packet, responseValue, expectedActorUuid)
     const responseRecord = await this.store.putArtifact(
       runId,
       "publication-execution-response",
       response
     )
     const append = this.appender(runId, state.reviewRevision)
-    const leaseRecord = await this.store.putArtifact(runId, "publication-lease-attestation", {
-      ...response.lease,
-      packetDigest: packet.packetDigest
-    })
+    const result = response.actionResults[0]
 
-    await append({
-      type: "publication_lease_acquired",
-      stepId: "publication",
-      attempt: packet.attemptEpoch,
-      attemptEpoch: packet.attemptEpoch,
-      artifactIds: [leaseRecord.artifactId],
-      payloadArtifactId: leaseRecord.artifactId,
-      payloadDigest: leaseRecord.digest
-    })
+    if (!result || response.actionResults.length !== 1) {
+      throw new Error("Lease-bound publication execution must return exactly one action")
+    }
 
-    for (const result of response.actionResults) {
-      const resultRecord = await this.store.putArtifact(runId, "publication-action-result", result)
-      const type =
-        result.state === "posted"
-          ? "publication_comment_completed"
-          : result.state === "adopted"
-            ? "publication_action_adopted"
-            : result.state === "unknown"
-              ? "publication_action_unknown"
-              : "publication_comment_blocked"
+    const resultRecord = await this.store.putArtifact(runId, "publication-action-result", result)
+    const type =
+      result.state === "posted"
+        ? "publication_comment_completed"
+        : result.state === "adopted"
+          ? "publication_action_adopted"
+          : result.state === "unknown"
+            ? "publication_action_unknown"
+            : "publication_comment_blocked"
+    const priorActionEvent = [...(await this.store.events(runId))]
+      .reverse()
+      .find(
+        (event) =>
+          event.stepId === "publication" &&
+          event.subcheckId === result.publicationKey &&
+          event.attemptEpoch === packet.attemptEpoch &&
+          [
+            "publication_comment_completed",
+            "publication_action_adopted",
+            "publication_action_unknown",
+            "publication_comment_blocked"
+          ].includes(event.type)
+      )
 
+    if (priorActionEvent) {
+      if (!priorActionEvent.artifactIds.includes(responseRecord.artifactId)) {
+        throw new Error(
+          "Publication execution resubmission differs from the recorded action result"
+        )
+      }
+    } else {
       await append({
         type,
         stepId: "publication",
@@ -642,94 +1081,154 @@ export class ReviewService {
       })
     }
 
-    await append({
-      type: "publication_lease_released",
-      stepId: "publication",
-      attempt: packet.attemptEpoch,
-      attemptEpoch: packet.attemptEpoch,
-      artifactIds: [leaseRecord.artifactId],
-      payloadArtifactId: leaseRecord.artifactId,
-      payloadDigest: leaseRecord.digest
-    })
-    const successful = response.actionResults.filter((result) =>
-      ["posted", "adopted"].includes(result.state)
-    ).length
-    const unknown = response.actionResults.some((result) => result.state === "unknown")
-    const complete = successful === packet.actions.length
-    const resultState = complete ? "completed" : unknown || successful ? "partial" : "failed"
-    const summary = {
+    const preflightRecord = await this.latestEventArtifact<PublicationPreflightPacket>(
       runId,
-      reviewRevision: state.reviewRevision,
-      intentDigest: packet.intentDigest,
-      packetDigest: packet.packetDigest,
+      "publication_preflight_requested"
+    )
+    const leaseRecord = await this.latestEventArtifact<unknown>(runId, "publication_lease_acquired")
+    const preflightResponseRecord = await this.latestEventArtifact<PublicationPreflightResponse>(
+      runId,
+      "publication_preflight_completed"
+    )
+    const preflight = publicationPreflightPacketSchema.parse(preflightRecord.value)
+    const completedKeys = [
+      ...new Set([
+        ...preflight.completedPublicationKeys,
+        ...preflightResponseRecord.value.actionObservations
+          .filter((observation) => observation.state === "adopted")
+          .map((observation) => observation.publicationKey),
+        ...(["posted", "adopted"].includes(result.state) ? [result.publicationKey] : [])
+      ])
+    ]
+    const resultState =
+      completedKeys.length === preflight.actions.length
+        ? "completed"
+        : result.state === "blocked"
+          ? "failed"
+          : "partial"
+
+    return this.finishPublicationAttempt({
+      runId,
+      packet: preflight,
+      responseDigest: response.responseDigest,
+      completedKeys,
       state: resultState,
-      actions: response.actionResults,
-      responseDigest: response.responseDigest
+      ...(resultState === "partial"
+        ? { nextMode: result.state === "unknown" ? "recovery_scan_only" : "create_or_adopt" }
+        : {}),
+      leaseRecordId: leaseRecord.artifactId
+    })
+  }
+
+  private async finishPublicationAttempt(input: {
+    runId: string
+    packet: PublicationPreflightPacket
+    responseDigest: string
+    completedKeys: string[]
+    state: "completed" | "partial" | "failed"
+    nextMode?: "create_or_adopt" | "recovery_scan_only"
+    leaseRecordId: string
+  }): Promise<PublicationSubmission> {
+    const state = await this.store.state(input.runId)
+    const append = this.appender(input.runId, state.reviewRevision)
+    const priorRelease = [...(await this.store.events(input.runId))]
+      .reverse()
+      .find(
+        (event) =>
+          event.type === "publication_lease_released" &&
+          event.attemptEpoch === input.packet.attemptEpoch
+      )
+
+    if (priorRelease?.payloadArtifactId) {
+      const priorReleaseArtifact = await this.store.getArtifact<{ responseDigest: string }>(
+        input.runId,
+        priorRelease.payloadArtifactId
+      )
+
+      if (priorReleaseArtifact.value.responseDigest !== input.responseDigest) {
+        throw new Error("Publication retry differs from the recorded lease release")
+      }
+    } else {
+      const releaseRecord = await this.store.putArtifact(input.runId, "publication-lease-release", {
+        packetDigest: input.packet.packetDigest,
+        responseDigest: input.responseDigest,
+        releasedAt: new Date().toISOString()
+      })
+
+      await append({
+        type: "publication_lease_released",
+        stepId: "publication",
+        attempt: input.packet.attemptEpoch,
+        attemptEpoch: input.packet.attemptEpoch,
+        artifactIds: [input.leaseRecordId, releaseRecord.artifactId],
+        payloadArtifactId: releaseRecord.artifactId,
+        payloadDigest: releaseRecord.digest
+      })
     }
-    const summaryRecord = await this.store.putArtifact(runId, "publication-result", summary)
+
+    const summary = {
+      runId: input.runId,
+      reviewRevision: state.reviewRevision,
+      intentDigest: input.packet.intentDigest,
+      packetDigest: input.packet.packetDigest,
+      state: input.state,
+      completedPublicationKeys: input.completedKeys,
+      responseDigest: input.responseDigest
+    }
+    const summaryRecord = await this.store.putArtifact(input.runId, "publication-result", summary)
 
     await append({
       type:
-        resultState === "completed"
+        input.state === "completed"
           ? "publication_completed"
-          : resultState === "partial"
+          : input.state === "partial"
             ? "publication_partial"
             : "publication_failed",
       stepId: "publication",
-      attempt: packet.attemptEpoch,
-      attemptEpoch: packet.attemptEpoch,
+      attempt: input.packet.attemptEpoch,
+      attemptEpoch: input.packet.attemptEpoch,
       artifactIds: [summaryRecord.artifactId],
       payloadArtifactId: summaryRecord.artifactId,
       payloadDigest: summaryRecord.digest
     })
     const resultPath = await this.store.writeRunFile(
-      runId,
+      input.runId,
       "publication-result.json",
       `${JSON.stringify(summary, null, 2)}\n`
     )
     let recoveryPacketPath: string | undefined
 
-    if (unknown) {
-      const recoveryPacket = renewPublicationExecutionPacket(packet)
-      const recoveryRecord = await this.store.putArtifact(
-        runId,
-        "publication-execution-packet",
-        recoveryPacket
+    if (input.nextMode) {
+      const nextPacket = renewPublicationPreflightPacket(
+        input.packet,
+        input.completedKeys,
+        input.nextMode
+      )
+      const nextRecord = await this.store.putArtifact(
+        input.runId,
+        "publication-preflight-packet",
+        nextPacket
       )
 
       await append({
-        type: "publication_requested",
+        type: "publication_preflight_requested",
         stepId: "publication",
-        attempt: recoveryPacket.attemptEpoch,
-        attemptEpoch: recoveryPacket.attemptEpoch,
-        artifactIds: [recoveryRecord.artifactId],
-        payloadArtifactId: recoveryRecord.artifactId,
-        payloadDigest: recoveryRecord.digest
+        attempt: nextPacket.attemptEpoch,
+        attemptEpoch: nextPacket.attemptEpoch,
+        artifactIds: [nextRecord.artifactId],
+        payloadArtifactId: nextRecord.artifactId,
+        payloadDigest: nextRecord.digest
       })
-
-      for (const action of recoveryPacket.actions) {
-        await append({
-          type: "publication_action_started",
-          stepId: "publication",
-          subcheckId: action.publicationKey,
-          attempt: recoveryPacket.attemptEpoch,
-          attemptEpoch: recoveryPacket.attemptEpoch,
-          artifactIds: [recoveryRecord.artifactId],
-          payloadArtifactId: recoveryRecord.artifactId,
-          payloadDigest: recoveryRecord.digest
-        })
-      }
-
       recoveryPacketPath = await this.store.writeRunFile(
-        runId,
-        "publication-execution-packet.json",
-        `${JSON.stringify(recoveryPacket, null, 2)}\n`
+        input.runId,
+        "publication-preflight-packet.json",
+        `${JSON.stringify(nextPacket, null, 2)}\n`
       )
     }
 
     return {
-      runId,
-      state: resultState,
+      runId: input.runId,
+      state: input.state,
       resultPath,
       ...(recoveryPacketPath ? { recoveryPacketPath } : {})
     }
@@ -2019,7 +2518,7 @@ export class ReviewService {
   private async latestEventArtifact<T>(
     runId: string,
     eventType: RunEventType
-  ): Promise<{ artifactId: string; value: T }> {
+  ): Promise<{ artifactId: string; digest: string; value: T }> {
     const event = [...(await this.store.events(runId))]
       .reverse()
       .find((item) => item.type === eventType)
@@ -2030,7 +2529,7 @@ export class ReviewService {
 
     const artifact = await this.store.getArtifact<T>(runId, event.payloadArtifactId)
 
-    return { artifactId: artifact.artifactId, value: artifact.value }
+    return { artifactId: artifact.artifactId, digest: artifact.digest, value: artifact.value }
   }
 
   private parseStoredReview(value: unknown): ReviewResult {

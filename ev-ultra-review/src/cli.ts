@@ -7,6 +7,7 @@ import { renderMarkdown, type ReviewResult } from "./review/renderer.js"
 import {
   readBoundedJsonFile,
   readBoundedTextFile,
+  readOwnerOnlyJsonFile,
   readOwnerOnlySecretFile,
   writeNewJsonFile,
   writeHostArtifactFile
@@ -15,8 +16,14 @@ import { prepareHostArtifact, type HostCapabilityId } from "./sources/host-artif
 import { runDeterministicEvals } from "./evals/deterministic-evals.js"
 import {
   createPublicationExecutionResponse,
+  createPublicationPreflightResponse,
   createPublicationIdentityArtifact
 } from "./publication/publication-handoff.js"
+import {
+  assertTrustedPublicationIdentity,
+  createPublicationTrustPolicy,
+  parsePublicationTrustPolicy
+} from "./publication/publication-trust.js"
 
 interface Parsed {
   command: string
@@ -84,7 +91,8 @@ const usage = (): string => `ev-ultra-review 0.5.0
 
 Usage:
   ev-ultra-review prepare-host-artifact --capability <id> --input <file> --output <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
-  ev-ultra-review prepare-publication-identity --input <file> --output <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
+  ev-ultra-review prepare-publication-trust-policy --input <file> --output <owner-only-file>
+  ev-ultra-review prepare-publication-identity --input <file> --output <file> --trust-policy <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
   ev-ultra-review prepare-publication-response --input <file> --output <file>
   ev-ultra-review eval
   ev-ultra-review review --working-tree
@@ -100,7 +108,7 @@ Usage:
   ev-ultra-review resume <run-id>
   ev-ultra-review challenge <run-id> <finding-id> --statement <text> [--actor-id <id>]
   ev-ultra-review refresh-jira <run-id> --jira-artifact <file> [--jira-artifact <file> ...]
-  ev-ultra-review publish <run-id> --prepare --bitbucket-artifact <file> --identity-artifact <file>
+  ev-ultra-review publish <run-id> --prepare --bitbucket-artifact <file> --identity-artifact <file> --trust-policy <owner-only-file>
   ev-ultra-review approve-publication <run-id> --intent-digest <digest> --marker-key-file <owner-only-file> --user-provenance <id>
   ev-ultra-review submit-publication <run-id> --artifact <file>
 `
@@ -166,6 +174,24 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     return
   }
 
+  if (parsed.command === "prepare-publication-trust-policy") {
+    const input = stringFlag(parsed, "input")
+    const output = stringFlag(parsed, "output")
+
+    if (!input || !output) {
+      throw new Error("prepare-publication-trust-policy requires input and output")
+    }
+
+    const policy = createPublicationTrustPolicy(
+      (await readBoundedJsonFile(input, cwd)) as Parameters<typeof createPublicationTrustPolicy>[0]
+    )
+    const destination = await writeNewJsonFile(output, policy, cwd)
+
+    process.stdout.write(`Prepared publication trust policy: ${destination}\n`)
+
+    return
+  }
+
   if (parsed.command === "prepare-publication-identity") {
     const input = stringFlag(parsed, "input")
     const output = stringFlag(parsed, "output")
@@ -173,20 +199,25 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     const capabilityName = stringFlag(parsed, "capability-name")
     const invocationId = stringFlag(parsed, "invocation-id")
     const capturedAt = stringFlag(parsed, "captured-at") ?? new Date().toISOString()
+    const trustPolicyFile = stringFlag(parsed, "trust-policy")
 
     if (
       !input ||
       !output ||
       !capabilityName ||
       !invocationId ||
+      !trustPolicyFile ||
       !["copilot", "opencode"].includes(harness ?? "")
     ) {
       throw new Error(
-        "prepare-publication-identity requires input, output, harness, capability name, and invocation ID"
+        "prepare-publication-identity requires input, output, trust policy, harness, capability name, and invocation ID"
       )
     }
 
     const raw = await readBoundedJsonFile(input, cwd)
+    const trustPolicy = parsePublicationTrustPolicy(
+      await readOwnerOnlyJsonFile(trustPolicyFile, cwd)
+    )
     const artifact = createPublicationIdentityArtifact({
       ...(raw && typeof raw === "object" ? raw : {}),
       schemaVersion: 1,
@@ -196,8 +227,13 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
         capabilityName,
         invocationId,
         capturedAt
-      }
+      },
+      trustPolicyDigest: trustPolicy.policyDigest,
+      trustArtifactId: trustPolicy.trustArtifactId,
+      approvalAuthorityId: trustPolicy.approvalAuthorityId
     } as Parameters<typeof createPublicationIdentityArtifact>[0])
+
+    assertTrustedPublicationIdentity(trustPolicy, artifact)
     const destination = await writeNewJsonFile(output, artifact, cwd)
 
     process.stdout.write(`Prepared publication identity artifact: ${destination}\n`)
@@ -213,9 +249,14 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       throw new Error("prepare-publication-response requires input and output")
     }
 
-    const response = createPublicationExecutionResponse(
-      (await readBoundedJsonFile(input, cwd)) as never
-    )
+    const raw = await readBoundedJsonFile(input, cwd)
+    const response =
+      raw &&
+      typeof raw === "object" &&
+      "kind" in raw &&
+      raw.kind === "publication_preflight_response"
+        ? createPublicationPreflightResponse(raw as never)
+        : createPublicationExecutionResponse(raw as never)
     const destination = await writeNewJsonFile(output, response, cwd)
 
     process.stdout.write(`Prepared publication execution response: ${destination}\n`)
@@ -422,9 +463,26 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       )
     }
 
-    if (state.finalized && state.publication.status === "requested") {
+    if (state.finalized && state.publication.status === "preflight_validated") {
+      const publication = await service.resumePublication(runId as string)
+
       process.stdout.write(
-        `Run ${runId} awaits publication capability output: ${path.join(store.runDir(runId as string), "publication-execution-packet.json")}\n`
+        publication.kind === "completed"
+          ? "Recovered publication transition; publication is complete.\n"
+          : `Recovered publication transition; ${publication.kind} packet: ${publication.packetPath}\nPacket digest: ${publication.packetDigest}\n`
+      )
+
+      return
+    }
+
+    if (
+      state.finalized &&
+      ["preflight_requested", "preflight_leased", "execution_requested"].includes(
+        state.publication.status
+      )
+    ) {
+      process.stdout.write(
+        `Run ${runId} awaits publication capability output in ${store.runDir(runId as string)}\n`
       )
 
       return
@@ -503,17 +561,19 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
   if (parsed.command === "publish") {
     const bitbucketArtifact = stringFlag(parsed, "bitbucket-artifact")
     const identityArtifact = stringFlag(parsed, "identity-artifact")
+    const trustPolicy = stringFlag(parsed, "trust-policy")
 
-    if (!parsed.flags.has("prepare") || !bitbucketArtifact || !identityArtifact) {
+    if (!parsed.flags.has("prepare") || !bitbucketArtifact || !identityArtifact || !trustPolicy) {
       throw new Error(
-        "publish requires --prepare, a fresh --bitbucket-artifact, and --identity-artifact"
+        "publish requires --prepare, a fresh --bitbucket-artifact, --identity-artifact, and --trust-policy"
       )
     }
 
     const prepared = await service.preparePublication(
       runId as string,
       await readBoundedJsonFile(bitbucketArtifact, cwd),
-      await readBoundedJsonFile(identityArtifact, cwd)
+      await readBoundedJsonFile(identityArtifact, cwd),
+      await readOwnerOnlyJsonFile(trustPolicy, cwd)
     )
 
     process.stdout.write(
@@ -561,7 +621,7 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
     )
 
     process.stdout.write(
-      `Publication ${submitted.state}: ${submitted.resultPath}${submitted.recoveryPacketPath ? `\nRecovery scan packet: ${submitted.recoveryPacketPath}` : ""}\n`
+      `Publication ${submitted.state}: ${submitted.resultPath}${submitted.recoveryPacketPath ? `\nNext publication packet: ${submitted.recoveryPacketPath}` : ""}\n`
     )
 
     return

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import { createJiraIssueHostArtifact } from "../domain/host-artifact.js"
 import {
   readHostArtifactFile,
+  readOwnerOnlyJsonFile,
   readOwnerOnlySecretFile,
   writeHostArtifactFile
 } from "./host-artifact-file.js"
@@ -82,5 +83,16 @@ describe("host artifact file handoff", () => {
     await expect(readOwnerOnlySecretFile(file)).rejects.toThrow("owner-only")
     await chmod(file, 0o600)
     await expect(readOwnerOnlySecretFile(file)).resolves.toEqual(Buffer.alloc(32, 7))
+  })
+
+  it("reads trust policies only from owner-only regular files", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-trust-policy-"))
+    const file = path.join(root, "policy.json")
+
+    await writeFile(file, JSON.stringify({ schemaVersion: 1 }))
+    await chmod(file, 0o644)
+    await expect(readOwnerOnlyJsonFile(file)).rejects.toThrow("owner-only")
+    await chmod(file, 0o600)
+    await expect(readOwnerOnlyJsonFile(file)).resolves.toEqual({ schemaVersion: 1 })
   })
 })

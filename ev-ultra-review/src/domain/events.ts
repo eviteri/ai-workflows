@@ -28,6 +28,8 @@ export const EVENT_TYPES = [
   "run_cancelled",
   "run_stale",
   "publication_prepared",
+  "publication_preflight_requested",
+  "publication_preflight_completed",
   "publication_requested",
   "publication_approved",
   "publication_policy_authorized",
