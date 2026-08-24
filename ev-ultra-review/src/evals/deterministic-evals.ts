@@ -42,6 +42,10 @@ import {
   validatePublicationPreflightResponse
 } from "../publication/publication-handoff.js"
 import type { ReviewResult } from "../review/renderer.js"
+import {
+  parseHostQualificationReport,
+  REQUIRED_HOST_CAPABILITIES
+} from "../qualification/host-qualification.js"
 
 export interface EvalScenarioResult {
   scenarioId: string
@@ -297,6 +301,33 @@ const scenarioDefinitions: Array<{
       )
 
       expectThrows(() => parseHostArtifact({ ...artifact, token: "injected-secret" }))
+    }
+  },
+  {
+    scenarioId: "qualification-history-report-tamper-rejected",
+    category: "host_boundary",
+    run: () => {
+      expectThrows(() =>
+        parseHostQualificationReport({
+          schemaVersion: 1,
+          kind: "host_qualification_report",
+          harness: "copilot",
+          status: "contract_ready",
+          liveProductionQualification: "not_claimed",
+          requestDigest: "a".repeat(64),
+          responseDigest: "b".repeat(64),
+          capabilityBindings: REQUIRED_HOST_CAPABILITIES.map((capabilityId) => ({
+            capabilityId,
+            capabilityName: `installed-${capabilityId}`,
+            probeMode: "synthetic_contract",
+            evidenceDigest: "c".repeat(64)
+          })),
+          leaseProviderId: "shared-lease",
+          qualifiedAt: "2026-08-24T00:00:00.000Z",
+          requalifyAfter: "2026-09-23T00:00:00.000Z",
+          qualificationDigest: "0".repeat(64)
+        })
+      )
     }
   },
   {

@@ -23,7 +23,7 @@ dist/harnesses/<harness>/
     └── skills/
 ```
 
-OpenCode also receives `commands/ev-review.md`, a native convenience entry point. Structural differences required by a host are packaging details, not divergent workflow implementations.
+OpenCode also receives `commands/ev-review.md` and `commands/ev-qualify.md` as native convenience entry points. Copilot exposes the corresponding `ev-reviewer` and `ev-host-qualifier` user-invocable agents. Structural differences required by a host are packaging details, not divergent workflow implementations.
 
 ## Personal installation
 
@@ -43,7 +43,7 @@ node dist/harnesses/opencode/uninstall.mjs
 
 The generated shims delegate to the same compiled ownership implementations as the contributor-facing shims under `harnesses/`; deletion rules are not duplicated.
 
-The `ev-reviewer` agent may use Jira and Bitbucket capabilities already exposed by its host. It invokes the deterministic EV CLI for workflow transitions and ledger writes. Prompts and skills improve discovery and behavior, but they are not trusted as proof that a step ran.
+The `ev-reviewer` agent may use Jira and Bitbucket capabilities already exposed by its host. It invokes the deterministic EV CLI for workflow transitions and ledger writes. The separate `ev-host-qualifier` coordinates bounded capability probes and cannot authorize publication. Prompts and skills improve discovery and behavior, but they are not trusted as proof that a step ran.
 
 Interactive publication uses the same semantic handoff in both harnesses. EV first prepares an exact approved read-only preflight packet; the existing Bitbucket capability owns credentials, shared-lease acquisition, fresh-state/comment pagination, and its credential-free response. EV records that lease before emitting one exact HMAC-signed action packet. The agent cannot create an approval, edit either packet, or retry an ambiguous write; an `unknown` result can continue only through EV's fenced scan-only recovery preflight.
 
@@ -51,7 +51,7 @@ Automated publication uses the same capability packets and safety protocol, repl
 
 The same policy may instead be read from a separately pinned path at an exact protected-base Git ref. EV requires that resolved commit to equal the PR base SHA and revalidates the source binding on continuation.
 
-Host qualification is also symmetric. `prepare-host-qualification` creates the short-lived probe request; the installed harness invokes its own Jira, Bitbucket, identity-broker, and lease capabilities and returns a strict credential-free response; `submit-host-qualification` distinguishes synthetic contract readiness from non-production live qualification. It never grants production authorization.
+Host qualification is also symmetric. `prepare-host-qualification` creates the short-lived probe request; `ev-host-qualifier` invokes the harness's Jira, Bitbucket, identity-broker, and lease capabilities and returns a strict credential-free response; `submit-host-qualification` distinguishes synthetic contract readiness from non-production live qualification. Valid reports enter a digest-chained lifecycle history with current/due-soon/expired checks. Qualification never grants production authorization.
 
 ## References
 

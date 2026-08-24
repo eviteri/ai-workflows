@@ -12,6 +12,14 @@ export class LedgerCorruption extends Error {
   override name = "LedgerCorruption"
 }
 
+export type RunStoreDurabilityCheckpoint =
+  "after_event_sync_before_head" | "after_head_sync_before_state" | "after_state_sync"
+
+export type RunStoreFaultInjector = (
+  checkpoint: RunStoreDurabilityCheckpoint,
+  context: { runId: string; sequence: number; eventType: RunEvent["type"] }
+) => void | Promise<void>
+
 export class JsonlRunStore {
   readonly runsRoot: string
   private activeLock: RunLockLease | undefined
@@ -21,7 +29,8 @@ export class JsonlRunStore {
 
   constructor(
     readonly repositoryRoot: string,
-    private readonly lockProvider = new PlatformRunLockProvider()
+    private readonly lockProvider = new PlatformRunLockProvider(),
+    private readonly faultInjector?: RunStoreFaultInjector
   ) {
     this.runsRoot = path.join(repositoryRoot, ".ev-ultra-review", "runs")
   }
@@ -333,11 +342,30 @@ export class JsonlRunStore {
         await ledger.close()
       }
 
+      await this.faultInjector?.("after_event_sync_before_head", {
+        runId,
+        sequence: event.sequence,
+        eventType: event.type
+      })
+
       await this.atomicJson(path.join(dir, "ledger-head.json"), {
         sequence: event.sequence,
         eventDigest: event.eventDigest
       })
+
+      await this.faultInjector?.("after_head_sync_before_state", {
+        runId,
+        sequence: event.sequence,
+        eventType: event.type
+      })
+
       await this.atomicJson(path.join(dir, "state.json"), replay(runId, [...existing, event]))
+
+      await this.faultInjector?.("after_state_sync", {
+        runId,
+        sequence: event.sequence,
+        eventType: event.type
+      })
 
       return event
     } finally {

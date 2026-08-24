@@ -1,8 +1,18 @@
+import { execFile } from "node:child_process"
 import { appendFile, mkdtemp, readFile, readdir, unlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
+import { promisify } from "node:util"
 import { describe, expect, it } from "vitest"
-import { JsonlRunStore, LedgerCorruption } from "./jsonl-run-store.js"
+import {
+  JsonlRunStore,
+  LedgerCorruption,
+  type RunStoreDurabilityCheckpoint
+} from "./jsonl-run-store.js"
+
+const execFileAsync = promisify(execFile)
+
 describe("JSONL run store", () => {
   it("replays typed artifacts and detects suffix rollback", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-store-"))
@@ -184,4 +194,60 @@ describe("JSONL run store", () => {
     })
     expect((await store.events("run")).at(-1)?.type).toBe("ledger_recovered")
   })
+
+  it("survives subprocess crashes at every durable append checkpoint used by publication", async () => {
+    const checkpoints: RunStoreDurabilityCheckpoint[] = [
+      "after_event_sync_before_head",
+      "after_head_sync_before_state",
+      "after_state_sync"
+    ]
+    const moduleUrl = pathToFileURL(path.resolve("dist/core.js")).href
+
+    for (const checkpoint of checkpoints) {
+      const root = await mkdtemp(path.join(os.tmpdir(), `ev-store-crash-${checkpoint}-`))
+      const childSource = `
+import { JsonlRunStore } from ${JSON.stringify(moduleUrl)}
+const store = new JsonlRunStore(
+  ${JSON.stringify(root)},
+  undefined,
+  async (checkpoint) => {
+    if (checkpoint === ${JSON.stringify(checkpoint)}) process.exit(91)
+  }
+)
+const artifact = await store.putArtifact("run", "bootstrap", { source: "fault-test" })
+await store.append("run", {
+  runId: "run",
+  reviewRevision: 1,
+  stepId: "bootstrap",
+  attempt: 1,
+  attemptEpoch: 1,
+  fencingToken: "ignored",
+  type: "bootstrap_planned",
+  artifactIds: [artifact.artifactId],
+  payloadArtifactId: artifact.artifactId,
+  payloadDigest: artifact.digest
+})
+`
+      let exitCode: number | undefined
+
+      try {
+        await execFileAsync(process.execPath, ["--input-type=module", "--eval", childSource])
+      } catch (error) {
+        exitCode = (error as { code?: number }).code
+      }
+
+      expect(exitCode).toBe(91)
+      const reopened = new JsonlRunStore(root)
+
+      if (checkpoint === "after_event_sync_before_head") {
+        await expect(reopened.recover("run")).resolves.toMatchObject({
+          recovered: true,
+          adoptedEvents: 1
+        })
+      } else {
+        await expect(reopened.events("run")).resolves.toHaveLength(1)
+        await expect(reopened.rebuildState("run")).resolves.toMatchObject({ runId: "run" })
+      }
+    }
+  }, 30_000)
 })

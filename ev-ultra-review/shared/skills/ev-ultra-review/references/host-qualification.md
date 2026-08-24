@@ -2,7 +2,7 @@
 
 Host qualification verifies the credential-free contracts exposed by the user's existing Copilot or OpenCode installation. EV never asks for, receives, stores, or tests raw Jira/Bitbucket credentials.
 
-Create a short-lived request with `prepare-host-qualification --harness <copilot|opencode> --output <request.json>`. Pass it unchanged to the host coordinator. The coordinator must probe exactly the five requested capabilities: Bitbucket PR read, Jira issue read, Bitbucket comment write, publication identity broker, and the shared publication lease.
+Create a short-lived request with `prepare-host-qualification --harness <copilot|opencode> --output <request.json>`. Pass it unchanged to the installed `ev-host-qualifier` agent (or OpenCode's `ev-qualify` command). The qualifier must probe exactly the five requested capabilities: Bitbucket PR read, Jira issue read, Bitbucket comment write, publication identity broker, and the shared publication lease.
 
 Each response capability entry identifies the installed capability name and invocation, declares `credentialBoundary: "host_owned"`, binds credential-free evidence by digest, and reports either `synthetic_contract` or `non_production_live`. A live probe must name its non-production target. Never probe publication against a production PR. Lease evidence must come from the provider's execution of EV's conformance contract and report ownership, mutual exclusion, renewal, release, and stale-fence rejection.
 
@@ -44,3 +44,5 @@ For a `non_production_live` capability entry, also include `"nonProductionTarget
 Save the strict `host_qualification_response` and run `submit-host-qualification --request <request.json> --artifact <response.json> --output <report.json>`. EV rejects expiry, request/harness drift, missing or duplicate capabilities, unknown fields, unsafe output, incomplete lease evidence, and credential-shaped payloads.
 
 `contract_ready` means all reported synthetic contracts passed. `non_production_live_qualified` means all five reported probes ran against named non-production targets. Neither result is production authorization: reports always say `liveProductionQualification: "not_claimed"`. Production release still needs operator ownership, a production-safe rollout decision, current capability/provider qualification, and any organization-required approval.
+
+EV appends accepted reports to `.ev-ultra-review/qualifications/<harness>/history.jsonl`. Use `qualification-status --harness <harness>` to surface current, due-soon, expired, or missing state. Use `check-host-qualification --harness <harness> --require <contract_ready|non_production_live_qualified>` as a fail-closed CI/release gate. Never edit the history or `latest.json`; a digest-chain mismatch requires investigation and fresh qualification rather than repair by hand.

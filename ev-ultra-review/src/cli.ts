@@ -35,6 +35,7 @@ import {
   createHostQualificationRequest,
   validateHostQualificationResponse
 } from "./qualification/host-qualification.js"
+import { QualificationHistory } from "./qualification/qualification-history.js"
 
 interface Parsed {
   command: string
@@ -155,6 +156,8 @@ Usage:
   ev-ultra-review prepare-automation-policy --input <file> --output <owner-only-outside-worktree-file>
   ev-ultra-review prepare-host-qualification --harness <copilot|opencode> --output <file>
   ev-ultra-review submit-host-qualification --request <file> --artifact <credential-free-response-file> --output <report-file>
+  ev-ultra-review qualification-status --harness <copilot|opencode> [--json]
+  ev-ultra-review check-host-qualification --harness <copilot|opencode> [--require <contract_ready|non_production_live_qualified>]
   ev-ultra-review prepare-publication-identity --input <file> --output <file> <--trust-policy <file>|<automation-policy-source> --automation-policy-digest <sha256>> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
   ev-ultra-review prepare-publication-response --input <file> --output <file>
   ev-ultra-review eval
@@ -308,9 +311,53 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       await readBoundedJsonFile(artifact, cwd)
     )
     const destination = await writeNewJsonFile(output, report, cwd)
+    const recorded = await new QualificationHistory(cwd).record(report)
 
     process.stdout.write(
-      `Host qualification ${report.status}: ${destination}\nQualification digest: ${report.qualificationDigest}\nProduction authorization: ${report.liveProductionQualification}\n`
+      `Host qualification ${report.status}: ${destination}\nQualification digest: ${report.qualificationDigest}\nHistory: ${recorded.historyPath}\nRequalify after: ${report.requalifyAfter}\nProduction authorization: ${report.liveProductionQualification}\n`
+    )
+
+    return
+  }
+
+  if (parsed.command === "qualification-status") {
+    const harness = stringFlag(parsed, "harness")
+
+    if (!["copilot", "opencode"].includes(harness ?? "")) {
+      throw new Error("qualification-status requires a supported harness")
+    }
+
+    const status = await new QualificationHistory(cwd).status(harness as "copilot" | "opencode")
+
+    process.stdout.write(
+      parsed.flags.has("json")
+        ? `${JSON.stringify(status)}\n`
+        : status.report
+          ? `Host qualification ${status.state}: ${status.report.status}; requalify after ${status.report.requalifyAfter}; production authorization ${status.report.liveProductionQualification}.\n`
+          : `Host qualification missing for ${status.harness}; run prepare-host-qualification.\n`
+    )
+
+    return
+  }
+
+  if (parsed.command === "check-host-qualification") {
+    const harness = stringFlag(parsed, "harness")
+    const required = stringFlag(parsed, "require") ?? "contract_ready"
+
+    if (
+      !["copilot", "opencode"].includes(harness ?? "") ||
+      !["contract_ready", "non_production_live_qualified"].includes(required)
+    ) {
+      throw new Error("check-host-qualification requires a supported harness and level")
+    }
+
+    const status = await new QualificationHistory(cwd).assertCurrent(
+      harness as "copilot" | "opencode",
+      required as "contract_ready" | "non_production_live_qualified"
+    )
+
+    process.stdout.write(
+      `Host qualification check passed: ${status.report?.status}; lifecycle=${status.state}; requalify after ${status.report?.requalifyAfter}.\n`
     )
 
     return

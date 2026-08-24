@@ -271,6 +271,17 @@ node bin/ev-ultra-review.mjs submit-host-qualification \
 
 The report distinguishes `contract_ready` synthetic evidence from `non_production_live_qualified` evidence. Live probes must name a non-production target. Neither status authorizes production publishing; every report explicitly records `liveProductionQualification: not_claimed`.
 
+Use the dedicated `ev-host-qualifier` agent in Copilot or the `ev-qualify` command in OpenCode. Successful submissions are also appended to a digest-chained history under `.ev-ultra-review/qualifications/<harness>/`. Inspect lifecycle state or enforce a current minimum level with:
+
+```bash
+node bin/ev-ultra-review.mjs qualification-status --harness copilot
+node bin/ev-ultra-review.mjs check-host-qualification \
+  --harness copilot \
+  --require non_production_live_qualified
+```
+
+Lifecycle state is `current`, `due_soon` during the final seven days, `expired`, or `missing`. The check command fails closed for missing, expired, insufficient, or digest-corrupted history so CI can require requalification.
+
 ## Run artifacts
 
 Each run is stored at `.ev-ultra-review/runs/<run-id>/`:
@@ -301,7 +312,7 @@ The default destinations are:
 - Copilot skills: `~/.copilot/skills/`
 - OpenCode agents: `${XDG_CONFIG_HOME:-~/.config}/opencode/agents/`
 - OpenCode skills: `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/`
-- OpenCode command: `${XDG_CONFIG_HOME:-~/.config}/opencode/commands/ev-review.md`
+- OpenCode commands: `${XDG_CONFIG_HOME:-~/.config}/opencode/commands/ev-review.md` and `ev-qualify.md`
 
 Use `--target <directory>` to test or install into a non-default harness home. Remove only unchanged EV-owned files with:
 
@@ -314,7 +325,7 @@ Both installers keep a path/digest ownership manifest under the harness home, pr
 
 The source-level shims under `harnesses/` remain available to project contributors. Within the self-contained built distribution, each `dist/harnesses/<harness>/` directory contains `install.mjs`, `uninstall.mjs`, and `home/`, and every generated file is digest-bound in `dist/manifest.json`.
 
-After restarting the harness, select `ev-reviewer` (`/agent` in Copilot CLI, or the OpenCode agent selector) or invoke the `ev-review` command in OpenCode. The agent loads the `ev-ultra-review` skill, reuses your already-installed Jira/Bitbucket capabilities when necessary, and invokes the package CLI. The TypeScript core—not the agent prompt—enforces ordered stages, retry limits, the integrity-checked event ledger, finalization, and publication authorization.
+After restarting the harness, select `ev-reviewer` (`/agent` in Copilot CLI, or the OpenCode agent selector) or invoke the `ev-review` command in OpenCode. Select `ev-host-qualifier` for qualification, or invoke OpenCode's `ev-qualify` command. The agents load the `ev-ultra-review` skill, reuse already-installed host capabilities, and invoke the package CLI. The TypeScript core—not an agent prompt—enforces workflow transitions, qualification validation/history, retry limits, integrity, finalization, and publication authorization.
 
 ## Test and validation
 
@@ -341,6 +352,7 @@ Use `npm run format` to format maintained project files. Prettier and ESLint exc
 
 - `src/orchestrator/` — reducer, feedback budgets, and `ReviewService`
 - `src/persistence/` — inspectable JSONL run store, OS advisory locking, recovery, and replay
+- `src/qualification/` — credential-free host probe contracts plus digest-chained qualification lifecycle history
 - `src/sources/` — immutable local Git change collection
 - `src/normalization/` — deterministic Jira-key and ADF normalization
 - `src/domain/host-artifact.ts` — digest-bound normalized handoff from existing host capabilities

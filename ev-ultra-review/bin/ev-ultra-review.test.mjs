@@ -162,6 +162,30 @@ describe("ev-ultra-review CLI", () => {
 
     expect(qualified.stdout).toContain("Host qualification contract_ready")
     expect(qualified.stdout).toContain("Production authorization: not_claimed")
+    const status = await run(["qualification-status", "--harness", "copilot", "--json"])
+    const checked = await run([
+      "check-host-qualification",
+      "--harness",
+      "copilot",
+      "--require",
+      "contract_ready"
+    ])
+
+    expect(JSON.parse(status.stdout)).toMatchObject({
+      harness: "copilot",
+      state: "current",
+      report: { status: "contract_ready" }
+    })
+    expect(checked.stdout).toContain("check passed")
+    await expect(
+      run([
+        "check-host-qualification",
+        "--harness",
+        "copilot",
+        "--require",
+        "non_production_live_qualified"
+      ])
+    ).rejects.toThrow("requalification is required")
   }, 30_000)
 
   it("prepares a local Jira range review through host artifacts", async () => {

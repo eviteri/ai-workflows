@@ -20,6 +20,12 @@ describe("OpenCode uninstall shim", () => {
       await expect(access(path.join(root, "agents", "ev-reviewer.md"))).rejects.toMatchObject({
         code: "ENOENT"
       })
+      await expect(access(path.join(root, "agents", "ev-host-qualifier.md"))).rejects.toMatchObject(
+        { code: "ENOENT" }
+      )
+      await expect(access(path.join(root, "commands", "ev-qualify.md"))).rejects.toMatchObject({
+        code: "ENOENT"
+      })
     }
   )
 })

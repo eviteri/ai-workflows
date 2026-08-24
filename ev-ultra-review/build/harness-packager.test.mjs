@@ -26,6 +26,15 @@ describe("harness package staging", () => {
       await expect(
         readFile(path.join(copilotPackage, "agents", "ev-reviewer.agent.md"), "utf8")
       ).resolves.toContain("name: ev-reviewer")
+      await expect(
+        readFile(path.join(copilotPackage, "agents", "ev-host-qualifier.agent.md"), "utf8")
+      ).resolves.toContain("name: ev-host-qualifier")
+      await expect(
+        readFile(path.join(openCodePackage, "agents", "ev-host-qualifier.md"), "utf8")
+      ).resolves.toContain("mode: primary")
+      await expect(
+        readFile(path.join(openCodePackage, "commands", "ev-qualify.md"), "utf8")
+      ).resolves.toContain("agent: ev-host-qualifier")
       expect(await readdir(copilotPackage)).toEqual(["agents", "skills"])
       expect(await readdir(openCodePackage)).toEqual(["agents", "commands", "skills"])
       await expect(

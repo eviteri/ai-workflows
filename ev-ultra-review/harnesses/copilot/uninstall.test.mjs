@@ -22,6 +22,9 @@ describe("Copilot uninstall shim", () => {
           code: "ENOENT"
         }
       )
+      await expect(
+        access(path.join(root, "agents", "ev-host-qualifier.agent.md"))
+      ).rejects.toMatchObject({ code: "ENOENT" })
     }
   )
 })

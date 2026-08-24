@@ -21,6 +21,7 @@ describe("Copilot install shim", () => {
         )
 
         expect(result.changed).toContain("agents/ev-reviewer.agent.md")
+        expect(result.changed).toContain("agents/ev-host-qualifier.agent.md")
         await expect(
           readFile(path.join(root, "skills", "ev-ultra-review", "SKILL.md"), "utf8")
         ).resolves.toContain("Agent text cannot mark a stage complete")
@@ -28,6 +29,7 @@ describe("Copilot install shim", () => {
         expect(manifest.files).toEqual(
           expect.arrayContaining([
             expect.objectContaining({ path: "agents/ev-reviewer.agent.md" }),
+            expect.objectContaining({ path: "agents/ev-host-qualifier.agent.md" }),
             expect.objectContaining({ path: "skills/ev-ultra-review/SKILL.md" })
           ])
         )

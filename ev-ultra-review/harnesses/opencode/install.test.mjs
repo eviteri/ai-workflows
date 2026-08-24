@@ -21,17 +21,24 @@ describe("OpenCode install shim", () => {
         )
 
         expect(result.changed).toContain("agents/ev-reviewer.md")
+        expect(result.changed).toContain("agents/ev-host-qualifier.md")
+        expect(result.changed).toContain("commands/ev-qualify.md")
         await expect(
           readFile(path.join(root, "skills", "ev-ultra-review", "SKILL.md"), "utf8")
         ).resolves.toContain("Agent text cannot mark a stage complete")
         await expect(
           readFile(path.join(root, "commands", "ev-review.md"), "utf8")
         ).resolves.toContain("ev-reviewer")
+        await expect(
+          readFile(path.join(root, "commands", "ev-qualify.md"), "utf8")
+        ).resolves.toContain("ev-host-qualifier")
         expect(manifest.harness).toBe("opencode")
         expect(manifest.files).toEqual(
           expect.arrayContaining([
             expect.objectContaining({ path: "agents/ev-reviewer.md" }),
+            expect.objectContaining({ path: "agents/ev-host-qualifier.md" }),
             expect.objectContaining({ path: "commands/ev-review.md" }),
+            expect.objectContaining({ path: "commands/ev-qualify.md" }),
             expect.objectContaining({ path: "skills/ev-ultra-review/SKILL.md" })
           ])
         )

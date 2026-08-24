@@ -98,24 +98,60 @@ export const hostQualificationResponseSchema = z
 
 export type HostQualificationResponse = z.infer<typeof hostQualificationResponseSchema>
 
-export interface HostQualificationReport {
-  schemaVersion: 1
-  kind: "host_qualification_report"
-  harness: "copilot" | "opencode"
-  status: "contract_ready" | "non_production_live_qualified"
-  liveProductionQualification: "not_claimed"
-  requestDigest: string
-  responseDigest: string
-  capabilityBindings: Array<{
-    capabilityId: RequiredHostCapability
-    capabilityName: string
-    probeMode: "synthetic_contract" | "non_production_live"
-    evidenceDigest: string
-  }>
-  leaseProviderId: string
-  qualifiedAt: string
-  requalifyAfter: string
-  qualificationDigest: string
+const capabilityBindingSchema = z
+  .object({
+    capabilityId: requiredHostCapabilitySchema,
+    capabilityName: z.string().min(1).max(256),
+    probeMode: z.enum(["synthetic_contract", "non_production_live"]),
+    evidenceDigest: z.string().length(64)
+  })
+  .strict()
+
+const reportBaseSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal("host_qualification_report"),
+    harness: z.enum(["copilot", "opencode"]),
+    status: z.enum(["contract_ready", "non_production_live_qualified"]),
+    liveProductionQualification: z.literal("not_claimed"),
+    requestDigest: z.string().length(64),
+    responseDigest: z.string().length(64),
+    capabilityBindings: z.array(capabilityBindingSchema).length(5),
+    leaseProviderId: z.string().min(1).max(256),
+    qualifiedAt: z.iso.datetime(),
+    requalifyAfter: z.iso.datetime()
+  })
+  .strict()
+
+export const hostQualificationReportSchema = reportBaseSchema
+  .extend({ qualificationDigest: z.string().length(64) })
+  .strict()
+
+export type HostQualificationReport = z.infer<typeof hostQualificationReportSchema>
+
+export const parseHostQualificationReport = (value: unknown): HostQualificationReport => {
+  const report = hostQualificationReportSchema.parse(value)
+  const { qualificationDigest: _qualificationDigest, ...base } = report
+  const capabilityIds = report.capabilityBindings.map((binding) => binding.capabilityId)
+  const live = report.capabilityBindings.every(
+    (binding) => binding.probeMode === "non_production_live"
+  )
+  const expectedRequalification = new Date(
+    new Date(report.qualifiedAt).getTime() + 30 * 24 * 60 * 60_000
+  ).toISOString()
+
+  if (
+    canonicalDigest.json("ev.host-qualification-report.v1", base) !== report.qualificationDigest ||
+    new Set(capabilityIds).size !== REQUIRED_HOST_CAPABILITIES.length ||
+    REQUIRED_HOST_CAPABILITIES.some((capabilityId) => !capabilityIds.includes(capabilityId)) ||
+    live !== (report.status === "non_production_live_qualified") ||
+    report.requalifyAfter !== expectedRequalification ||
+    validateOutput(JSON.stringify(report)).length > 0
+  ) {
+    throw new Error("Host qualification report digest is invalid")
+  }
+
+  return report
 }
 
 export const createHostQualificationRequest = (
@@ -212,8 +248,8 @@ export const validateHostQualificationResponse = (
     requalifyAfter: new Date(new Date(qualifiedAt).getTime() + 30 * 24 * 60 * 60_000).toISOString()
   }
 
-  return {
+  return parseHostQualificationReport({
     ...reportBase,
     qualificationDigest: canonicalDigest.json("ev.host-qualification-report.v1", reportBase)
-  }
+  })
 }
