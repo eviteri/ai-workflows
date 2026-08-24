@@ -168,6 +168,8 @@ Remote read-only handoff uses explicit files rather than credentials or a host S
 
 `--prepare` selects the harness-worker continuation path. The core commits deterministic acquisition, coverage, context, and an `analysis_packet`, then stops. `submit-analysis` accepts one unsigned strict response, computes its digest, requires exact unit/dimension completeness and packet/run/revision/harness bindings, commits stage 4, and emits a `verification_packet`. `submit-verification` requires an independent verifier role plus exact candidate and Jira-criterion dispositions before stages 5–8 can complete. Worker files cannot write the ledger or authorize publication.
 
+When a Bitbucket PR review is launched from a local repository, the core must normalize the repository's Bitbucket remote identity and require one unambiguous identity matching the PR destination workspace/repository. It must then resolve and match the declared base/head SHAs before analysis. Repository analysis reads the verified head Git object, and approved checks execute only in a qualified disposable worktree or immutable snapshot bound to that head SHA and `scopeDigest`; the launch working directory is never accepted as proof of PR identity or as the check execution snapshot.
+
 ### 7.3 Default behavior
 
 - `review` is read-only unless `--publish-mode interactive|automated` is explicitly selected.
@@ -527,6 +529,14 @@ export interface CheckResult {
   reason?: string
 }
 
+export interface VerifiedCheckSnapshot {
+  root: string
+  repositoryRoot: string
+  headSha: string
+  scopeDigest: string
+  isolation: "disposable_worktree" | "qualified_immutable_snapshot"
+}
+
 export interface CommandPolicy {
   policyId: string
   trustSource: "cli" | "protected_base"
@@ -539,6 +549,7 @@ export interface CommandPolicy {
   maxProcesses: number
   timeoutMs: number
   maxOutputBytes: number
+  verifiedSnapshot?: VerifiedCheckSnapshot
   policyDigest: string
 }
 
@@ -555,6 +566,8 @@ export interface CommandRequest {
   writeRoots: string[]
   networkOrigins: string[]
   definitionSource: "cli" | "protected_base" | "pr_head_proposal"
+  snapshotHeadSha: string
+  snapshotScopeDigest: string
   policyDigest: string
   requestDigest: string
 }

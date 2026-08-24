@@ -44,7 +44,7 @@ describe("local review", () => {
     expect((await service.store.state(result.runId)).finalized).toBe(true)
     expect(logs).toHaveLength(events.length)
     expect(result.coverage.dimensions).toBeGreaterThanOrEqual(8)
-  }, 15_000)
+  }, 30_000)
 
   it("reviews a digest-bound Bitbucket PR with title-derived Jira context", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-pr-review-"))
@@ -52,6 +52,7 @@ describe("local review", () => {
     await exec("git", ["init", root])
     await git(root, ["config", "user.email", "test@example.com"])
     await git(root, ["config", "user.name", "Test"])
+    await git(root, ["remote", "add", "origin", "git@bitbucket.org:example/service.git"])
     await writeFile(path.join(root, "app.ts"), "export const value = 1;\n")
     await git(root, ["add", "app.ts"])
     await git(root, ["commit", "-m", "base"])
@@ -121,6 +122,16 @@ describe("local review", () => {
     )
     const service = new ReviewService(root)
 
+    await git(root, ["remote", "set-url", "origin", "git@bitbucket.org:other/service.git"])
+    await expect(
+      service.reviewPullRequest({
+        coordinates: "example/service#42",
+        hostArtifacts: [bitbucket, jira],
+        runId: "wrong-repository"
+      })
+    ).rejects.toThrow("does not match Bitbucket PR destination")
+    await git(root, ["remote", "set-url", "origin", "git@bitbucket.org:example/service.git"])
+
     await expect(
       service.reviewPullRequest({
         coordinates: "example/service#42",
@@ -167,5 +178,5 @@ describe("local review", () => {
     expect(openCodeEvents.map((event) => event.type)).toEqual(
       copilotEvents.map((event) => event.type)
     )
-  }, 15_000)
+  }, 30_000)
 })

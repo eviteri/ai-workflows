@@ -13,8 +13,18 @@ export interface CommandRequest {
   writeRoots: string[]
   networkOrigins: string[]
   definitionSource: "cli" | "protected_base" | "pr_head_proposal"
+  snapshotHeadSha: string
+  snapshotScopeDigest: string
   policyDigest: string
   requestDigest: string
+}
+
+export interface VerifiedCheckSnapshot {
+  root: string
+  repositoryRoot: string
+  headSha: string
+  scopeDigest: string
+  isolation: "disposable_worktree" | "qualified_immutable_snapshot"
 }
 
 export interface CommandPolicy {
@@ -25,6 +35,7 @@ export interface CommandPolicy {
   timeoutMs: number
   maxOutputBytes: number
   qualifiedSandbox: boolean
+  verifiedSnapshot?: VerifiedCheckSnapshot
 }
 
 export interface CheckResult {
@@ -57,6 +68,50 @@ export class CommandRunner {
       }
     }
 
+    if (!policy.verifiedSnapshot) {
+      return {
+        status: "blocked",
+        output: "",
+        reason: "No verified snapshot is bound to the command policy."
+      }
+    }
+
+    let snapshotRoot: string
+    let requestRoot: string
+    let repositoryRoot: string
+
+    try {
+      snapshotRoot = await realpath(policy.verifiedSnapshot.root)
+      requestRoot = await realpath(request.cwd)
+      repositoryRoot = await realpath(policy.verifiedSnapshot.repositoryRoot)
+    } catch {
+      return {
+        status: "blocked",
+        output: "",
+        reason: "Verified snapshot paths could not be canonicalized."
+      }
+    }
+
+    if (
+      requestRoot !== snapshotRoot ||
+      request.snapshotHeadSha !== policy.verifiedSnapshot.headSha ||
+      request.snapshotScopeDigest !== policy.verifiedSnapshot.scopeDigest
+    ) {
+      return {
+        status: "blocked",
+        output: "",
+        reason: "Command is not bound to the verified review snapshot."
+      }
+    }
+
+    if (snapshotRoot === repositoryRoot) {
+      return {
+        status: "blocked",
+        output: "",
+        reason: "Check snapshot must not be the source repository working directory."
+      }
+    }
+
     if (request.shell !== false || request.argv.some((arg) => /[\n\r\0]/.test(arg))) {
       return { status: "blocked", output: "", reason: "Unsafe argv request." }
     }
@@ -81,6 +136,6 @@ export class CommandRunner {
       }
     }
 
-    return this.sandbox.execute({ ...request, executable }, policy)
+    return this.sandbox.execute({ ...request, cwd: snapshotRoot, executable }, policy)
   }
 }

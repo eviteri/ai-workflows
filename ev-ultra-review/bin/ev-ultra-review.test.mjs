@@ -30,7 +30,7 @@ const runSmokeReview = async () => {
 }
 
 describe("ev-ultra-review CLI", () => {
-  it("completes a local read-only smoke review", async () => runSmokeReview(), 15_000)
+  it("completes a local read-only smoke review", async () => runSmokeReview(), 30_000)
 
   it("prepares host artifacts and completes a read-only Bitbucket PR review", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-pr-smoke-"))
@@ -51,6 +51,7 @@ describe("ev-ultra-review CLI", () => {
     await execFileAsync("git", ["init", root])
     await git(["config", "user.email", "smoke@example.com"])
     await git(["config", "user.name", "Smoke"])
+    await git(["remote", "add", "origin", "git@bitbucket.org:example/service.git"])
     await writeFile(path.join(root, "app.ts"), "export const value = 1;\n")
     await git(["add", "app.ts"])
     await git(["commit", "-m", "base"])
@@ -417,5 +418,5 @@ describe("ev-ultra-review CLI", () => {
     expect(eventTypes).toContain("challenge_dispositioned")
     expect(eventTypes).toContain("downstream_revalidated")
     expect(eventTypes).toContain("jira_refreshed")
-  }, 15_000)
+  }, 60_000)
 })

@@ -13,6 +13,7 @@ import {
   parseBitbucketPrCoordinates,
   validatePullRequestHostArtifacts
 } from "../sources/bitbucket-pr.js"
+import { verifyBitbucketRepositoryIdentity } from "../sources/repository-identity.js"
 import { loadConfig } from "../config.js"
 import { parseHostArtifact, type HostArtifact } from "../domain/host-artifact.js"
 import type { NewRunEvent } from "../domain/events.js"
@@ -173,9 +174,26 @@ export class ReviewService {
         return {
           title: pr.title,
           collectSnapshot: async () => {
+            const repositoryIdentity = await verifyBitbucketRepositoryIdentity(
+              this.repositoryRoot,
+              coordinates
+            )
             const snapshot = await this.git.collect(this.repositoryRoot, source)
+            const repositoryIdentityAfter = await verifyBitbucketRepositoryIdentity(
+              this.repositoryRoot,
+              coordinates
+            )
             const expectedPaths = pr.diffstat.map((item) => item.path).sort()
             const actualPaths = [...snapshot.changedPaths].sort()
+
+            if (
+              snapshot.repositoryRoot !== repositoryIdentity.repositoryRoot ||
+              JSON.stringify(repositoryIdentityAfter) !== JSON.stringify(repositoryIdentity)
+            ) {
+              throw new Error(
+                "Verified Bitbucket repository identity changed during PR acquisition"
+              )
+            }
 
             if (snapshot.baseSha !== pr.baseSha || snapshot.headSha !== pr.headSha) {
               throw new Error("Local Git commits do not match the Bitbucket PR snapshot")
@@ -187,10 +205,12 @@ export class ReviewService {
 
             return {
               ...snapshot,
+              repositoryIdentity,
               scopeDigest: canonicalDigest.json(
-                "ev.pr-scope.v1",
+                "ev.pr-scope.v2",
                 {
                   localScopeDigest: snapshot.scopeDigest,
+                  repositoryIdentity,
                   bitbucketSnapshotDigest: pr.snapshotDigest,
                   jiraArtifactDigests: jiraIssues.map((issue) => issue.artifactDigest)
                 },
@@ -1041,6 +1061,7 @@ export class ReviewService {
       scopeDigest: snapshot.scopeDigest,
       headSha: snapshot.headSha,
       ...(snapshot.baseSha ? { baseSha: snapshot.baseSha } : {}),
+      ...(snapshot.repositoryIdentity ? { repositoryIdentity: snapshot.repositoryIdentity } : {}),
       exclusions: [".ev-ultra-review/**"],
       source: input.sourcePlan
     })

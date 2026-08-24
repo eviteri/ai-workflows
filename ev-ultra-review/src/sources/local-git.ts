@@ -4,6 +4,7 @@ import { promisify } from "node:util"
 import { lstat, open, readlink, realpath } from "node:fs/promises"
 import path from "node:path"
 import { canonicalDigest } from "../security/canonical-digest.js"
+import type { VerifiedBitbucketRepositoryIdentity } from "./repository-identity.js"
 
 const execFileAsync = promisify(execFile)
 
@@ -30,6 +31,7 @@ export interface LocalSnapshot {
   changedPaths: string[]
   files: SnapshotFileRecord[]
   scopeDigest: string
+  repositoryIdentity?: VerifiedBitbucketRepositoryIdentity
   workingTreeManifest?: WorkingTreeSnapshotManifest
   limitation?: string
 }
