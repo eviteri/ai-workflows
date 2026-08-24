@@ -15,6 +15,78 @@ export interface FeedbackEnvelope {
   allowedNextAction: "retry_same_step" | "request_evidence" | "blocked"
 }
 
+export interface WorkerValidationFailure {
+  rejectionKind: FeedbackEnvelope["rejectionKind"]
+  violatedInvariantIds: string[]
+  missingEvidenceIds: string[]
+  message: string
+}
+
+const validationMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : "Worker response validation failed"
+
+export const classifyWorkerValidationFailure = (error: unknown): WorkerValidationFailure => {
+  const message = validationMessage(error)
+  const normalized = message.toLowerCase()
+
+  if (normalized.includes("blocked required dimension")) {
+    return {
+      rejectionKind: "deterministic_blocker",
+      violatedInvariantIds: ["analysis.required_dimension_blocked"],
+      missingEvidenceIds: [],
+      message
+    }
+  }
+
+  if (normalized.includes("output safety")) {
+    return {
+      rejectionKind: "correctable_output",
+      violatedInvariantIds: ["worker.output_safety"],
+      missingEvidenceIds: [],
+      message
+    }
+  }
+
+  if (
+    normalized.includes("run id") ||
+    normalized.includes("review revision") ||
+    normalized.includes("packet digest") ||
+    normalized.includes("scope") ||
+    normalized.includes("harness") ||
+    normalized.includes("binding mismatch")
+  ) {
+    return {
+      rejectionKind: "deterministic_blocker",
+      violatedInvariantIds: ["worker.authoritative_binding"],
+      missingEvidenceIds: [],
+      message
+    }
+  }
+
+  const invariant = normalized.includes("coverage unit")
+    ? "analysis.coverage_unit_completeness"
+    : normalized.includes("dimension") && normalized.includes("completeness")
+      ? "analysis.dimension_completeness"
+      : normalized.includes("candidate verification")
+        ? "verification.candidate_completeness"
+        : normalized.includes("jira criterion")
+          ? "verification.jira_criterion_completeness"
+          : normalized.includes("evidence")
+            ? "worker.evidence_reference"
+            : normalized.includes("applicability")
+              ? "analysis.compiled_applicability"
+              : normalized.includes("confidence")
+                ? "verification.minimum_confidence"
+                : "worker.response_schema_or_invariant"
+
+  return {
+    rejectionKind: "correctable_output",
+    violatedInvariantIds: [invariant],
+    missingEvidenceIds: [],
+    message
+  }
+}
+
 export class FeedbackController {
   private readonly attempts = new Map<string, number>()
   private readonly expansions = new Map<string, number>()
@@ -22,8 +94,23 @@ export class FeedbackController {
 
   constructor(
     private readonly maxAttempts = 3,
-    private readonly maxExpansions = 2
-  ) {}
+    private readonly maxExpansions = 2,
+    history: FeedbackEnvelope[] = []
+  ) {
+    for (const envelope of history) {
+      const key = `${envelope.stepId}:${envelope.subcheckId}`
+
+      this.attempts.set(key, Math.max(this.attempts.get(key) ?? 0, envelope.attempt))
+      this.fingerprints.set(
+        key,
+        new Set([...(this.fingerprints.get(key) ?? []), envelope.outputFingerprint])
+      )
+
+      if (envelope.allowedNextAction === "request_evidence") {
+        this.expansions.set(key, (this.expansions.get(key) ?? 0) + 1)
+      }
+    }
+  }
 
   reject(
     input: Omit<FeedbackEnvelope, "attempt" | "outputFingerprint" | "allowedNextAction"> & {

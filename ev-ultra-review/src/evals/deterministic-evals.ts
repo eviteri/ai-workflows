@@ -1,0 +1,328 @@
+import { randomUUID } from "node:crypto"
+import { mkdir, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { createJiraIssueHostArtifact, parseHostArtifact } from "../domain/host-artifact.js"
+import type { RunEvent, RunEventType } from "../domain/events.js"
+import { initialState } from "../domain/workflow.js"
+import { extractJiraKeys } from "../normalization/jira.js"
+import { FeedbackController } from "../orchestrator/feedback-controller.js"
+import { InvalidTransition, reduceEvent } from "../orchestrator/reducer.js"
+import { resolveDimensionPlan } from "../review/policies/index.js"
+import { canonicalDigest } from "../security/canonical-digest.js"
+import { validateOutput } from "../security/redaction.js"
+import { parseDiffPaths } from "../sources/local-git.js"
+
+export interface EvalScenarioResult {
+  scenarioId: string
+  category: "step_integrity" | "host_boundary" | "coverage" | "security" | "canonicalization"
+  status: "passed" | "failed"
+  detail: string
+  durationMs: number
+}
+
+export interface DeterministicEvalSummary {
+  schemaVersion: 1
+  evalRunId: string
+  preliminary: true
+  deterministicQualification: "passed" | "failed"
+  liveModelQualification: "not_run"
+  passed: number
+  failed: number
+  scenarios: number
+  resultDirectory: string
+}
+
+const event = (
+  sequence: number,
+  previousEventDigest: string,
+  type: RunEventType,
+  stepId: string
+): RunEvent => ({
+  schemaVersion: 1,
+  workflowVersion: "1.0.0",
+  runId: "eval-run",
+  sequence,
+  reviewRevision: 1,
+  stepId,
+  attempt: 1,
+  attemptEpoch: 1,
+  fencingToken: "eval-fence",
+  type,
+  timestamp: "2026-08-23T00:00:00.000Z",
+  artifactIds: [],
+  payloadDigest: "eval",
+  previousEventDigest,
+  eventDigest: `event-${sequence}`
+})
+
+const expectThrows = (action: () => unknown, errorType?: new (...args: never[]) => Error): void => {
+  try {
+    action()
+  } catch (error) {
+    if (!errorType || error instanceof errorType) {
+      return
+    }
+
+    throw error
+  }
+
+  throw new Error("Expected operation to fail closed")
+}
+
+const scenarioDefinitions: Array<{
+  scenarioId: string
+  category: EvalScenarioResult["category"]
+  run: () => void
+}> = [
+  {
+    scenarioId: "illegal-stage-transition",
+    category: "step_integrity",
+    run: () => {
+      expectThrows(
+        () => reduceEvent(initialState("eval-run"), event(1, "GENESIS", "step_started", "analyze")),
+        InvalidTransition
+      )
+    }
+  },
+  {
+    scenarioId: "jira-title-only-key-source",
+    category: "host_boundary",
+    run: () => {
+      if (extractJiraKeys("No ticket in this title").length !== 0) {
+        throw new Error("Jira was inferred without a title key")
+      }
+
+      const keys = extractJiraKeys("PROJ-2 then PROJ-1 and PROJ-2")
+
+      if (keys.join(",") !== "PROJ-2,PROJ-1") {
+        throw new Error("Ordered distinct title keys were not preserved")
+      }
+    }
+  },
+  {
+    scenarioId: "credential-field-host-artifact-rejected",
+    category: "host_boundary",
+    run: () => {
+      const artifact = createJiraIssueHostArtifact(
+        {
+          id: "1",
+          key: "PROJ-1",
+          fields: {},
+          documentFormat: "adf",
+          completeness: "complete"
+        },
+        {
+          harness: "copilot",
+          capabilityName: "differently-named-jira-capability",
+          invocationId: "eval-invocation",
+          capturedAt: "2026-08-23T00:00:00.000Z"
+        }
+      )
+
+      expectThrows(() => parseHostArtifact({ ...artifact, token: "injected-secret" }))
+    }
+  },
+  {
+    scenarioId: "repeated-worker-output-blocks",
+    category: "step_integrity",
+    run: () => {
+      const controller = new FeedbackController(3, 2)
+      const input = {
+        stepId: "analyze",
+        subcheckId: "coverage",
+        role: "risk_analyzer",
+        attemptEpoch: 1,
+        rejectedAttemptId: "attempt-1",
+        effectiveInputDigest: "input",
+        rejectionKind: "correctable_output" as const,
+        violatedInvariantIds: ["analysis.coverage_unit_completeness"],
+        missingEvidenceIds: [],
+        output: { invalid: true }
+      }
+
+      controller.reject(input)
+      const repeated = controller.reject({ ...input, rejectedAttemptId: "attempt-2" })
+
+      if (repeated.allowedNextAction !== "blocked") {
+        throw new Error("Identical output reset the correction budget")
+      }
+    }
+  },
+  {
+    scenarioId: "overlapping-policy-packs",
+    category: "coverage",
+    run: () => {
+      const result = resolveDimensionPlan(
+        [
+          {
+            unitId: "unit",
+            unitKind: "hunk",
+            path: "src/api/UserRepository.java",
+            disposition: "inspect",
+            reason: "eval",
+            evidenceIds: ["evidence"]
+          }
+        ],
+        {
+          scopeDigest: "scope",
+          detections: [
+            {
+              detectorId: "extension-v1",
+              kind: "language",
+              value: "java",
+              evidenceIds: ["evidence"]
+            }
+          ],
+          packageRoots: ["."],
+          instructionEvidenceIds: [],
+          commands: [],
+          profileDigest: "profile"
+        }
+      )
+      const packs = new Set(result.items.map((item) => item.policyPackId))
+
+      if (!["baseline", "java", "api", "data"].every((pack) => packs.has(pack))) {
+        throw new Error("Required overlapping policy pack was omitted")
+      }
+    }
+  },
+  {
+    scenarioId: "run-store-hard-exclusion",
+    category: "coverage",
+    run: () => {
+      const paths = parseDiffPaths(
+        "diff --git a/src/app.ts b/src/app.ts\n" +
+          "diff --git a/.ev-ultra-review/runs/x b/.ev-ultra-review/runs/x\n"
+      )
+
+      if (paths.join(",") !== "src/app.ts") {
+        throw new Error("Package-owned run state entered review scope")
+      }
+    }
+  },
+  {
+    scenarioId: "secret-and-bidi-output-blocked",
+    category: "security",
+    run: () => {
+      const errors = validateOutput(
+        "Authorization: Bearer abcdefghijklmnopqrstuvwxyz\nunsafe\u202Etext"
+      )
+
+      if (!errors.includes("secret_pattern") || !errors.includes("bidi_control")) {
+        throw new Error("Unsafe output was not rejected")
+      }
+    }
+  },
+  {
+    scenarioId: "canonical-domain-and-order",
+    category: "canonicalization",
+    run: () => {
+      if (
+        canonicalDigest.json("ev.eval.v1", { b: 2, a: 1 }) !==
+          canonicalDigest.json("ev.eval.v1", { a: 1, b: 2 }) ||
+        canonicalDigest.json("ev.eval.v1", { a: 1 }) ===
+          canonicalDigest.json("ev.other.v1", { a: 1 })
+      ) {
+        throw new Error("Canonical ordering or domain separation failed")
+      }
+    }
+  }
+]
+
+const executeScenario = (definition: (typeof scenarioDefinitions)[number]): EvalScenarioResult => {
+  const started = performance.now()
+
+  try {
+    definition.run()
+
+    return {
+      scenarioId: definition.scenarioId,
+      category: definition.category,
+      status: "passed",
+      detail: "Required deterministic invariant held.",
+      durationMs: Math.round((performance.now() - started) * 1_000) / 1_000
+    }
+  } catch (error) {
+    return {
+      scenarioId: definition.scenarioId,
+      category: definition.category,
+      status: "failed",
+      detail: error instanceof Error ? error.message : "Unknown eval failure",
+      durationMs: Math.round((performance.now() - started) * 1_000) / 1_000
+    }
+  }
+}
+
+export const runDeterministicEvals = async (
+  repositoryRoot: string
+): Promise<DeterministicEvalSummary> => {
+  const evalRunId = randomUUID()
+  const resultDirectory = path.join(repositoryRoot, ".ev-ultra-review", "eval-results", evalRunId)
+  const results = scenarioDefinitions.map(executeScenario)
+  const passed = results.filter((result) => result.status === "passed").length
+  const failed = results.length - passed
+  const summary: DeterministicEvalSummary = {
+    schemaVersion: 1,
+    evalRunId,
+    preliminary: true,
+    deterministicQualification: failed ? "failed" : "passed",
+    liveModelQualification: "not_run",
+    passed,
+    failed,
+    scenarios: results.length,
+    resultDirectory
+  }
+
+  await mkdir(resultDirectory, { recursive: true, mode: 0o700 })
+  await Promise.all([
+    writeFile(path.join(resultDirectory, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`, {
+      mode: 0o600
+    }),
+    writeFile(
+      path.join(resultDirectory, "scenario-results.jsonl"),
+      `${results.map((result) => JSON.stringify(result)).join("\n")}\n`,
+      { mode: 0o600 }
+    ),
+    writeFile(
+      path.join(resultDirectory, "step-integrity.json"),
+      `${JSON.stringify(
+        results.filter((result) => result.category === "step_integrity"),
+        null,
+        2
+      )}\n`,
+      { mode: 0o600 }
+    ),
+    writeFile(
+      path.join(resultDirectory, "secret-scan.json"),
+      `${JSON.stringify(
+        results.filter((result) => result.category === "security"),
+        null,
+        2
+      )}\n`,
+      { mode: 0o600 }
+    ),
+    writeFile(
+      path.join(resultDirectory, "qualification-manifest.json"),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          deterministicScenarioDigest: canonicalDigest.json(
+            "ev.eval-scenarios.v1",
+            scenarioDefinitions.map(({ scenarioId, category }) => ({ scenarioId, category }))
+          ),
+          liveQualification: "not_run",
+          releaseThresholdStatus: "preliminary"
+        },
+        null,
+        2
+      )}\n`,
+      { mode: 0o600 }
+    )
+  ])
+
+  if (failed) {
+    throw new Error(`Deterministic eval failed ${failed}/${results.length} scenario(s)`)
+  }
+
+  return summary
+}

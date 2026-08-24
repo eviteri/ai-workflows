@@ -50,12 +50,66 @@ const specialized: Record<string, readonly string[]> = {
   dependencies: ["manifest_lock_consistency", "version_provenance", "transitive_unused"]
 }
 
+export interface ReviewPolicyPackManifest {
+  policyPackId: string
+  version: string
+  dimensions: readonly string[]
+  applicabilityPredicateId: string
+  primarySourceUrl?: string
+  qualifiedAt: string
+  definitionDigest: string
+}
+
+const policySources: Record<string, string | undefined> = {
+  baseline: undefined,
+  frontend: "https://www.w3.org/TR/WCAG22/",
+  java: "https://docs.oracle.com/javase/specs/",
+  api: "https://owasp.org/www-project-api-security/",
+  mobile: "https://developer.android.com/topic/architecture/recommendations",
+  data: undefined,
+  dependencies: undefined
+}
+
+const manifestFor = (policyPackId: string): ReviewPolicyPackManifest => {
+  const dimensions = policyPackId === "baseline" ? BASELINE_DIMENSIONS : specialized[policyPackId]
+
+  if (!dimensions) {
+    throw new Error(`Unknown review policy pack: ${policyPackId}`)
+  }
+
+  const base = {
+    policyPackId,
+    version: "1.0.0",
+    dimensions,
+    applicabilityPredicateId: `ev.policy-applicability.${policyPackId}.v1`,
+    ...(policySources[policyPackId] ? { primarySourceUrl: policySources[policyPackId] } : {}),
+    qualifiedAt: "2026-08-23"
+  }
+
+  return {
+    ...base,
+    definitionDigest: canonicalDigest.json("ev.review-policy-pack.v1", base)
+  }
+}
+
+export const POLICY_PACK_MANIFESTS = Object.freeze(
+  Object.fromEntries(
+    ["baseline", ...Object.keys(specialized)].map((policyPackId) => [
+      policyPackId,
+      manifestFor(policyPackId)
+    ])
+  ) as Record<string, ReviewPolicyPackManifest>
+)
+
 const packsFor = (unit: CoverageUnit, profile: RepositoryProfile): string[] => {
   const result = ["baseline"]
   const path = unit.path.toLowerCase()
   const values = profile.detections.map((item) => item.value)
 
-  if (/\.(tsx?|jsx?|vue|svelte|html|css)$/.test(path)) {
+  if (
+    /\.(tsx|jsx|vue|svelte|html|css)$/.test(path) ||
+    /(^|\/)(frontend|client|ui|components?|pages?|views?)(\/|$)/.test(path)
+  ) {
     result.push("frontend")
   }
 
@@ -67,7 +121,7 @@ const packsFor = (unit: CoverageUnit, profile: RepositoryProfile): string[] => {
     result.push("api")
   }
 
-  if (/\.(kt|swift)$/.test(path) || /(android|ios|mobile)/.test(path)) {
+  if (/(^|\/)(android|ios|mobile)(\/|$)/.test(path)) {
     result.push("mobile")
   }
 
@@ -85,7 +139,11 @@ const packsFor = (unit: CoverageUnit, profile: RepositoryProfile): string[] => {
 export const resolveDimensionPlan = (
   units: CoverageUnit[],
   profile: RepositoryProfile
-): { items: DimensionPlanItem[]; planDigest: string } => {
+): {
+  items: DimensionPlanItem[]
+  manifests: ReviewPolicyPackManifest[]
+  planDigest: string
+} => {
   const items = units.flatMap((unit) =>
     packsFor(unit, profile).flatMap((pack) =>
       (pack === "baseline" ? BASELINE_DIMENSIONS : (specialized[pack] ?? [])).map((dimension) => ({
@@ -104,5 +162,21 @@ export const resolveDimensionPlan = (
     )
   )
 
-  return { items, planDigest: canonicalDigest.json("ev.dimension-plan.v1", items) }
+  const manifests = [...new Set(items.map((item) => item.policyPackId))]
+    .sort()
+    .map((policyPackId) => {
+      const manifest = POLICY_PACK_MANIFESTS[policyPackId]
+
+      if (!manifest) {
+        throw new Error(`Policy manifest missing for ${policyPackId}`)
+      }
+
+      return manifest
+    })
+
+  return {
+    items,
+    manifests,
+    planDigest: canonicalDigest.json("ev.dimension-plan.v1", { items, manifests })
+  }
 }

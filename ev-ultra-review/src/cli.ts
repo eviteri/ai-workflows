@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { ReviewService } from "./orchestrator/orchestrator.js"
 import { JsonlRunStore } from "./persistence/jsonl-run-store.js"
+import { OperationalLogger } from "./logging/operational-logger.js"
 import { renderMarkdown, type ReviewResult } from "./review/renderer.js"
 import {
   readBoundedJsonFile,
@@ -9,6 +10,7 @@ import {
   writeHostArtifactFile
 } from "./sources/host-artifact-file.js"
 import { prepareHostArtifact, type HostCapabilityId } from "./sources/host-artifact-preparer.js"
+import { runDeterministicEvals } from "./evals/deterministic-evals.js"
 
 interface Parsed {
   command: string
@@ -76,6 +78,7 @@ const usage = (): string => `ev-ultra-review 0.5.0
 
 Usage:
   ev-ultra-review prepare-host-artifact --capability <id> --input <file> --output <file> --harness <copilot|opencode> --capability-name <name> --invocation-id <id> [--captured-at <ISO-8601>]
+  ev-ultra-review eval
   ev-ultra-review review --working-tree
   ev-ultra-review review --range <base...head> [--jira KEY]
   ev-ultra-review review --branch <branch> --target <ref>
@@ -86,8 +89,8 @@ Usage:
   ev-ultra-review inspect <run-id> [--json]
   ev-ultra-review audit <run-id>
   ev-ultra-review resume <run-id>
-  ev-ultra-review challenge <run-id> <finding-id> --statement <text>
-  ev-ultra-review refresh-jira <run-id>
+  ev-ultra-review challenge <run-id> <finding-id> --statement <text> [--actor-id <id>]
+  ev-ultra-review refresh-jira <run-id> --jira-artifact <file> [--jira-artifact <file> ...]
   ev-ultra-review publish <run-id>
 `
 
@@ -98,6 +101,16 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
 
   if (parsed.command === "help" || parsed.flags.has("help")) {
     process.stdout.write(usage())
+
+    return
+  }
+
+  if (parsed.command === "eval") {
+    const summary = await runDeterministicEvals(cwd)
+
+    process.stdout.write(
+      `Deterministic eval passed: ${summary.passed}/${summary.scenarios}; live-model qualification=${summary.liveModelQualification}.\nResults: ${summary.resultDirectory}\n`
+    )
 
     return
   }
@@ -278,7 +291,7 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
   }
 
   if (parsed.command === "inspect") {
-    const state = await store.state(runId as string)
+    const state = await store.rebuildState(runId as string)
 
     process.stdout.write(
       parsed.flags.has("json")
@@ -291,17 +304,27 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
 
   if (parsed.command === "audit") {
     const events = await store.events(runId as string)
-    const state = await store.state(runId as string)
+    const state = await store.rebuildState(runId as string)
+    const metrics = await new OperationalLogger(store.runDir(runId as string)).reconcileMetrics(
+      events
+    )
 
     process.stdout.write(
-      `Audit passed: ${events.length} hash-chained events; finalized=${state.finalized}; revision=${state.reviewRevision}\n`
+      `Audit passed: ${events.length} hash-chained events; metrics=${metrics.length}; finalized=${state.finalized}; revision=${state.reviewRevision}\n`
     )
 
     return
   }
 
   if (parsed.command === "resume") {
-    const state = await store.state(runId as string)
+    const recovery = await store.recover(runId as string)
+    const state = await store.rebuildState(runId as string)
+
+    if (recovery.recovered) {
+      process.stdout.write(
+        `Recovered ledger: adopted=${recovery.adoptedEvents}; quarantinedBytes=${recovery.quarantinedBytes}.\n`
+      )
+    }
 
     if (state.finalized) {
       process.stdout.write(`Run ${runId} is already finalized.\n`)
@@ -344,41 +367,33 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       throw new Error("challenge requires finding ID and --statement")
     }
 
-    const state = await store.state(runId as string)
-    const artifact = await store.putArtifact(runId as string, "human-challenge", {
-      findingId,
-      statementDigest: (await import("./security/canonical-digest.js")).canonicalDigest.json(
-        "ev.challenge-statement.v1",
-        statement
-      ),
-      channel: "cli",
-      actorKind: "human",
-      receivedAt: new Date().toISOString()
-    })
+    const actorId = stringFlag(parsed, "actor-id") ?? `local-uid:${process.getuid?.() ?? "unknown"}`
+    const prepared = await service.challenge(runId as string, findingId, statement, actorId)
 
-    await store.append(runId as string, {
-      runId: runId as string,
-      reviewRevision: state.reviewRevision,
-      stepId: "challenge",
-      attempt: 1,
-      attemptEpoch: 1,
-      fencingToken: crypto.randomUUID(),
-      type: "challenge_received",
-      payloadArtifactId: artifact.artifactId,
-      artifactIds: [artifact.artifactId],
-      payloadDigest: artifact.digest
-    })
     process.stdout.write(
-      `Challenge recorded for ${findingId}; downstream finalization is invalidated pending fresh verification.\n`
+      `Challenge recorded for ${findingId}; fresh verifier packet: ${prepared.verificationPacketPath}\nRun ID: ${prepared.runId}\nPacket digest: ${prepared.packetDigest}\n`
     )
 
     return
   }
 
   if (parsed.command === "refresh-jira") {
-    throw new Error(
-      "Jira refresh requires a complete digest-valid Jira host artifact recorded by the run."
+    const jiraFiles = stringFlags(parsed, "jira-artifact")
+
+    if (!jiraFiles.length) {
+      throw new Error("refresh-jira requires at least one --jira-artifact")
+    }
+
+    const prepared = await service.refreshJira(
+      runId as string,
+      await Promise.all(jiraFiles.map((file) => readBoundedTextFile(file, cwd)))
     )
+
+    process.stdout.write(
+      `Jira refresh accepted; fresh analysis packet: ${prepared.analysisPacketPath}\nRun ID: ${prepared.runId}\nPacket digest: ${prepared.packetDigest}\n`
+    )
+
+    return
   }
 
   if (parsed.command === "publish") {

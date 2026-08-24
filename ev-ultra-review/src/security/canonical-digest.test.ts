@@ -42,4 +42,16 @@ describe("CanonicalDigest", () => {
     ).toThrow(/Unregistered/)
     expect(() => canonicalDigest.json("x", { bad: undefined })).toThrow(/Unsupported/)
   })
+
+  it("canonicalizes finite RFC 8785 fractional numbers", () => {
+    expect(canonicalDigest.json("ev.number.v1", { value: 1.25 })).toBe(
+      canonicalDigest.json("ev.number.v1", { value: 1.25 })
+    )
+    expect(canonicalDigest.json("ev.number.v1", { value: -0 })).toBe(
+      canonicalDigest.json("ev.number.v1", { value: 0 })
+    )
+    expect(() => canonicalDigest.json("ev.number.v1", { value: Number.POSITIVE_INFINITY })).toThrow(
+      "Non-I-JSON number"
+    )
+  })
 })

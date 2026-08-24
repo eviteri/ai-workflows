@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { writeFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { z, type ZodType } from "zod"
 import { decideJiraTitle } from "../normalization/jira.js"
@@ -8,7 +8,7 @@ import {
   type AdfNode,
   type NormalizedJiraIssue
 } from "../normalization/jira.js"
-import { LocalGitSource, type LocalSource } from "../sources/local-git.js"
+import { LocalGitSource, type LocalSnapshot, type LocalSource } from "../sources/local-git.js"
 import {
   parseBitbucketPrCoordinates,
   validatePullRequestHostArtifacts
@@ -24,14 +24,23 @@ import {
   createVerificationResponse,
   validateAnalysisResponse,
   validateVerificationResponse,
-  verificationPacketSchema
+  verificationPacketSchema,
+  type AnalysisResponse,
+  type VerificationResponse
 } from "../domain/worker-artifact.js"
 import { STAGES, type StageId } from "../domain/workflow.js"
 import { verifiedFindingSchema } from "../domain/artifacts.js"
 import { JsonlRunStore } from "../persistence/jsonl-run-store.js"
 import { OperationalLogger } from "../logging/operational-logger.js"
 import { canonicalDigest } from "../security/canonical-digest.js"
+import { validateOutput } from "../security/redaction.js"
+import {
+  classifyWorkerValidationFailure,
+  FeedbackController,
+  type FeedbackEnvelope
+} from "./feedback-controller.js"
 import { profileRepository } from "../context/repository-profiler.js"
+import { selectContext } from "../context/context-selector.js"
 import { planCoverage } from "../review/coverage.js"
 import { resolveDimensionPlan } from "../review/policies/index.js"
 import { analyzeSnapshot } from "../review/candidate-analyzer.js"
@@ -210,10 +219,34 @@ export class ReviewService {
     }
 
     const packet = await this.invocationPacket(runId, "analyze", analysisPacketSchema)
-    const response = validateAnalysisResponse(packet, createAnalysisResponse(value))
+    const attempt = await this.workerAttempt(runId, "analyze")
+    let response: AnalysisResponse
 
-    if (response.dimensionResults.some((item) => item.status === "blocked")) {
-      throw new Error("Analysis response contains blocked required dimensions")
+    try {
+      response = validateAnalysisResponse(packet, createAnalysisResponse(value))
+      const outputErrors = validateOutput(JSON.stringify(response))
+
+      if (outputErrors.length) {
+        throw new Error(`Analysis response output safety failed: ${outputErrors.join(",")}`)
+      }
+
+      if (response.dimensionResults.some((item) => item.status === "blocked")) {
+        throw new Error("Analysis response contains blocked required dimensions")
+      }
+    } catch (error) {
+      const feedback = await this.rejectWorkerSubmission({
+        runId,
+        stepId: "analyze",
+        subcheckId: "ev-risk-analyzer",
+        role: "risk_analyzer",
+        packetDigest: packet.packetDigest,
+        output: value,
+        error
+      })
+
+      throw new Error(
+        `Analysis response rejected: ${feedback.violatedInvariantIds.join(", ")}; next action=${feedback.allowedNextAction}; feedback=${path.join(this.store.runDir(runId), "analysis-feedback.json")}`
+      )
     }
 
     const append = this.appender(runId, state.reviewRevision)
@@ -223,20 +256,26 @@ export class ReviewService {
       type: "model_invocation_completed",
       stepId: "analyze",
       subcheckId: "ev-risk-analyzer",
-      attempt: 1,
+      attempt,
       artifactIds: [responseArtifact.artifactId],
       payloadArtifactId: responseArtifact.artifactId,
       payloadDigest: responseArtifact.digest
     })
-    await this.stage(runId, append, "analyze", {
-      responseArtifactId: responseArtifact.artifactId,
-      analysis: {
-        candidates: response.candidates,
-        evidence: response.evidence,
-        unitResults: response.unitResults
+    await this.stage(
+      runId,
+      append,
+      "analyze",
+      {
+        responseArtifactId: responseArtifact.artifactId,
+        analysis: {
+          candidates: response.candidates,
+          evidence: response.evidence,
+          unitResults: response.unitResults
+        },
+        dimensionResults: response.dimensionResults
       },
-      dimensionResults: response.dimensionResults
-    })
+      attempt
+    )
     const verificationPacket = createVerificationPacket({
       schemaVersion: 1,
       kind: "verification_packet",
@@ -273,17 +312,392 @@ export class ReviewService {
       payloadArtifactId: packetArtifact.artifactId,
       payloadDigest: packetArtifact.digest
     })
-    const verificationPacketPath = path.join(this.store.runDir(runId), "verification-packet.json")
-
-    await writeFile(verificationPacketPath, `${JSON.stringify(verificationPacket, null, 2)}\n`, {
-      mode: 0o600
-    })
+    const verificationPacketPath = await this.store.writeRunFile(
+      runId,
+      "verification-packet.json",
+      `${JSON.stringify(verificationPacket, null, 2)}\n`
+    )
 
     return {
       runId,
       verificationPacketPath,
       packetDigest: verificationPacket.packetDigest
     }
+  }
+
+  async challenge(
+    runId: string,
+    findingId: string,
+    statement: string,
+    actorId: string
+  ): Promise<PreparedHarnessVerification> {
+    const state = await this.store.state(runId)
+
+    if (!state.finalized || state.stale || state.cancelled) {
+      throw new Error("A challenge requires the fresh latest finalized review")
+    }
+
+    if (!statement.trim() || statement.length > 10_000) {
+      throw new Error("Challenge statement must contain 1 to 10000 characters")
+    }
+
+    const result = JSON.parse(
+      await readFile(path.join(this.store.runDir(runId), "review.json"), "utf8")
+    ) as ReviewResult
+
+    if (!result.findings.some((finding) => finding.id === findingId)) {
+      throw new Error(`Finding ${findingId} does not exist in the finalized review`)
+    }
+
+    const priorPacket = await this.invocationPacket(
+      runId,
+      "verify_and_check",
+      verificationPacketSchema
+    )
+    const challengeId = randomUUID()
+    const statementDigest = canonicalDigest.json("ev.challenge-statement.v1", statement)
+    const authorization = await this.store.putArtifact(runId, "human-authorization", {
+      actorKind: "human",
+      actorId,
+      channel: "cli",
+      action: "challenge",
+      runId,
+      findingId,
+      issuedAt: new Date().toISOString()
+    })
+    const challengeArtifact = await this.store.putArtifact(runId, "challenge", {
+      challengeId,
+      findingId,
+      reviewRevisionFrom: state.reviewRevision,
+      actorKind: "human",
+      actorId,
+      channel: "cli",
+      humanAuthorizationArtifactId: authorization.artifactId,
+      statement,
+      statementDigest,
+      receivedAt: new Date().toISOString()
+    })
+    const oldAppend = this.appender(runId, state.reviewRevision)
+
+    await oldAppend({
+      type: "challenge_received",
+      stepId: "challenge",
+      subcheckId: findingId,
+      attempt: 1,
+      artifactIds: [authorization.artifactId, challengeArtifact.artifactId],
+      payloadArtifactId: challengeArtifact.artifactId,
+      payloadDigest: challengeArtifact.digest
+    })
+    const revisedState = await this.store.state(runId)
+    const invalidation = await this.store.putArtifact(runId, "dependency-invalidation", {
+      challengeId,
+      findingId,
+      reviewRevisionFrom: state.reviewRevision,
+      reviewRevisionTo: revisedState.reviewRevision,
+      invalidatedStages: ["verify_and_check", "reconcile", "render_and_quality", "finalize"],
+      priorReviewDigest: result.reviewDigest
+    })
+    const append = this.appender(runId, revisedState.reviewRevision)
+
+    await append({
+      type: "downstream_invalidated",
+      stepId: "challenge",
+      subcheckId: findingId,
+      attempt: 1,
+      artifactIds: [invalidation.artifactId],
+      payloadArtifactId: invalidation.artifactId,
+      payloadDigest: invalidation.digest
+    })
+    const packet = createVerificationPacket({
+      schemaVersion: 1,
+      kind: "verification_packet",
+      runId,
+      reviewRevision: revisedState.reviewRevision,
+      harness: priorPacket.harness,
+      scopeDigest: priorPacket.scopeDigest,
+      analysisResponseDigest: priorPacket.analysisResponseDigest,
+      analysisInvocationId: priorPacket.analysisInvocationId,
+      coverage: priorPacket.coverage,
+      jiraIssueKeys: priorPacket.jiraIssueKeys,
+      candidates: priorPacket.candidates,
+      evidence: priorPacket.evidence,
+      jiraCriteria: priorPacket.jiraCriteria,
+      challenge: {
+        challengeId,
+        findingId,
+        priorReviewRevision: state.reviewRevision,
+        priorReviewDigest: result.reviewDigest,
+        statement,
+        statementDigest
+      }
+    })
+    const packetArtifact = await this.store.putArtifact(runId, "verification-packet", packet)
+
+    await append({
+      type: "model_invocation_started",
+      stepId: "verify_and_check",
+      subcheckId: "ev-finding-verifier",
+      attempt: 1,
+      artifactIds: [challengeArtifact.artifactId, packetArtifact.artifactId],
+      payloadArtifactId: packetArtifact.artifactId,
+      payloadDigest: packetArtifact.digest
+    })
+    const verificationPacketPath = await this.store.writeRunFile(
+      runId,
+      "verification-packet.json",
+      `${JSON.stringify(packet, null, 2)}\n`
+    )
+
+    return { runId, verificationPacketPath, packetDigest: packet.packetDigest }
+  }
+
+  async refreshJira(runId: string, values: unknown[]): Promise<PreparedHarnessReview> {
+    const state = await this.store.state(runId)
+    const priorPacket = await this.invocationPacket(runId, "analyze", analysisPacketSchema)
+    const artifacts = values.map(parseHostArtifactInput)
+
+    if (
+      artifacts.length !== priorPacket.jiraIssueKeys.length ||
+      artifacts.some(
+        (artifact) =>
+          artifact.capabilityId !== "tracker.jira.issue.read" ||
+          artifact.provenance.harness !== priorPacket.harness
+      )
+    ) {
+      throw new Error("Jira refresh requires one same-harness Jira artifact per required issue")
+    }
+
+    const keys = artifacts.map((artifact) =>
+      artifact.capabilityId === "tracker.jira.issue.read" ? artifact.payload.key : ""
+    )
+
+    if (
+      new Set(keys).size !== keys.length ||
+      [...keys].sort().join("\0") !== [...priorPacket.jiraIssueKeys].sort().join("\0")
+    ) {
+      throw new Error("Jira refresh issue-key completeness mismatch")
+    }
+
+    const jiraIssues = artifacts.map((artifact) => {
+      if (artifact.capabilityId !== "tracker.jira.issue.read") {
+        throw new Error("Jira refresh rejected a non-Jira host artifact")
+      }
+
+      return normalizeJiraIssue(
+        artifact.payload.key,
+        artifact.payload.id,
+        artifact.payload.fields as Record<string, AdfNode>
+      )
+    })
+
+    if (jiraIssues.some((issue) => issue.ambiguities.length)) {
+      throw new Error("Refreshed Jira content still contains ambiguous acceptance criteria")
+    }
+
+    const committedEvents = await this.store.events(runId)
+    const issueArtifactIds: string[] = []
+
+    for (const event of committedEvents) {
+      if (
+        !event.payloadArtifactId ||
+        (event.type !== "run_planned" && event.type !== "jira_refreshed")
+      ) {
+        continue
+      }
+
+      const container = await this.store.getArtifact<Record<string, unknown>>(
+        runId,
+        event.payloadArtifactId
+      )
+      const ids =
+        event.type === "run_planned"
+          ? container.value.jiraIssueArtifactIds
+          : container.value.issueArtifactIds
+
+      if (Array.isArray(ids) && ids.every((id) => typeof id === "string")) {
+        issueArtifactIds.push(...ids)
+      }
+    }
+
+    const committedArtifacts = await Promise.all(
+      [...new Set(issueArtifactIds)].map((artifactId) => this.store.getArtifact(runId, artifactId))
+    )
+    const priorIssueByKey = new Map<string, NormalizedJiraIssue>()
+
+    for (const artifact of committedArtifacts) {
+      if (artifact.kind !== "jira-issue") {
+        continue
+      }
+
+      const issue = artifact.value as NormalizedJiraIssue
+
+      if (priorPacket.jiraIssueKeys.includes(issue.issueKey)) {
+        priorIssueByKey.set(issue.issueKey, issue)
+      }
+    }
+
+    if (
+      priorIssueByKey.size !== priorPacket.jiraIssueKeys.length ||
+      jiraIssues.every(
+        (issue) => priorIssueByKey.get(issue.issueKey)?.artifactDigest === issue.artifactDigest
+      )
+    ) {
+      throw new Error("Jira refresh requires an authoritative issue-content change")
+    }
+
+    const preflight = await this.stageValue(
+      runId,
+      "preflight_scope",
+      z.looseObject({
+        scopeDigest: z.string().length(64),
+        headSha: z.string().min(7),
+        baseSha: z.string().min(7).optional(),
+        source: z.unknown()
+      })
+    )
+    const acquired = await this.stageValue(
+      runId,
+      "acquire_and_profile",
+      z.looseObject({
+        snapshot: z.custom<LocalSnapshot>(
+          (value) =>
+            Boolean(value) &&
+            typeof value === "object" &&
+            typeof (value as { scopeDigest?: unknown }).scopeDigest === "string"
+        )
+      })
+    )
+    const newScopeDigest = canonicalDigest.json(
+      "ev.jira-refresh-scope.v1",
+      {
+        priorScopeDigest: priorPacket.scopeDigest,
+        priorJiraCriterionDigests: priorPacket.jiraCriteria.map(
+          (criterion) => criterion.criterionDigest
+        ),
+        refreshedIssueDigests: jiraIssues.map((issue) => issue.artifactDigest),
+        reviewRevision: state.reviewRevision + 1
+      },
+      "ev.scope.v1"
+    )
+    const hostRecords = await Promise.all(
+      artifacts.map((artifact) => this.store.putArtifact(runId, "host-artifact", artifact))
+    )
+    const issueRecords = await Promise.all(
+      jiraIssues.map((issue) => this.store.putArtifact(runId, "jira-issue", issue))
+    )
+    const refreshArtifact = await this.store.putArtifact(runId, "jira-refresh", {
+      reviewRevisionFrom: state.reviewRevision,
+      reviewRevisionTo: state.reviewRevision + 1,
+      issueKeys: priorPacket.jiraIssueKeys,
+      oldIssueDigests: priorPacket.jiraIssueKeys.map(
+        (issueKey) => priorIssueByKey.get(issueKey)?.artifactDigest
+      ),
+      oldCriterionDigests: priorPacket.jiraCriteria.map((criterion) => criterion.criterionDigest),
+      newIssueDigests: jiraIssues.map((issue) => issue.artifactDigest),
+      newCriterionDigests: jiraIssues.flatMap((issue) =>
+        issue.criteria.map((criterion) => criterion.criterionDigest)
+      ),
+      hostArtifactIds: hostRecords.map((artifact) => artifact.artifactId),
+      issueArtifactIds: issueRecords.map((artifact) => artifact.artifactId),
+      newScopeDigest
+    })
+    const oldAppend = this.appender(runId, state.reviewRevision)
+
+    await oldAppend({
+      type: "jira_refreshed",
+      stepId: "refresh-jira",
+      attempt: 1,
+      artifactIds: [refreshArtifact.artifactId],
+      payloadArtifactId: refreshArtifact.artifactId,
+      payloadDigest: refreshArtifact.digest
+    })
+    const revisedState = await this.store.state(runId)
+    const append = this.appender(runId, revisedState.reviewRevision)
+
+    await append({
+      type: "downstream_invalidated",
+      stepId: "refresh-jira",
+      attempt: 1,
+      artifactIds: [refreshArtifact.artifactId],
+      payloadArtifactId: refreshArtifact.artifactId,
+      payloadDigest: refreshArtifact.digest
+    })
+    await this.stage(runId, append, "preflight_scope", {
+      ...preflight,
+      scopeDigest: newScopeDigest
+    })
+    const snapshot: LocalSnapshot = { ...acquired.snapshot, scopeDigest: newScopeDigest }
+    const profile = profileRepository(snapshot)
+
+    await this.stage(runId, append, "acquire_and_profile", {
+      ...acquired,
+      snapshot,
+      profile,
+      hostArtifactIds: hostRecords.map((artifact) => artifact.artifactId),
+      jira: {
+        applicability: "required",
+        keys: priorPacket.jiraIssueKeys,
+        status: "accepted",
+        artifactIds: issueRecords.map((artifact) => artifact.artifactId),
+        refreshArtifactId: refreshArtifact.artifactId
+      }
+    })
+    const coverage = planCoverage(snapshot)
+    const dimensionPlan = resolveDimensionPlan(coverage.units, profile)
+
+    await this.stage(runId, append, "coverage_and_context", {
+      coverage,
+      dimensionPlan,
+      context: snapshot.files.map((file) => ({ path: file.path, digest: file.digest })),
+      jiraRefreshArtifactId: refreshArtifact.artifactId
+    })
+    const packet = createAnalysisPacket({
+      schemaVersion: 1,
+      kind: "analysis_packet",
+      runId,
+      reviewRevision: revisedState.reviewRevision,
+      harness: priorPacket.harness,
+      scopeDigest: newScopeDigest,
+      committedThroughSequence: (await this.store.state(runId)).lastSequence,
+      coveragePlanDigest: coverage.planDigest,
+      dimensionPlanDigest: dimensionPlan.planDigest,
+      context: priorPacket.context,
+      units: coverage.units.map((unit) => ({
+        unitId: unit.unitId,
+        path: unit.path,
+        disposition: unit.disposition,
+        evidenceIds: unit.evidenceIds
+      })),
+      dimensionPlanItems: dimensionPlan.items,
+      jiraIssueKeys: priorPacket.jiraIssueKeys,
+      jiraCriteria: jiraIssues.flatMap((issue) =>
+        issue.criteria.map((criterion) => ({
+          issueKey: issue.issueKey,
+          criterionId: criterion.criterionId,
+          criterionDigest: criterion.criterionDigest,
+          normalizedText: criterion.normalizedText,
+          adfJsonPointer: criterion.adfJsonPointer
+        }))
+      )
+    })
+    const packetArtifact = await this.store.putArtifact(runId, "analysis-packet", packet)
+
+    await append({
+      type: "model_invocation_started",
+      stepId: "analyze",
+      subcheckId: "ev-risk-analyzer",
+      attempt: 1,
+      artifactIds: [refreshArtifact.artifactId, packetArtifact.artifactId],
+      payloadArtifactId: packetArtifact.artifactId,
+      payloadDigest: packetArtifact.digest
+    })
+    const analysisPacketPath = await this.store.writeRunFile(
+      runId,
+      "analysis-packet.json",
+      `${JSON.stringify(packet, null, 2)}\n`
+    )
+
+    return { runId, analysisPacketPath, packetDigest: packet.packetDigest }
   }
 
   async submitVerification(runId: string, value: unknown): Promise<ReviewResult> {
@@ -297,7 +711,32 @@ export class ReviewService {
     }
 
     const packet = await this.invocationPacket(runId, "verify_and_check", verificationPacketSchema)
-    const response = validateVerificationResponse(packet, createVerificationResponse(value))
+    const attempt = await this.workerAttempt(runId, "verify_and_check")
+    let response: VerificationResponse
+
+    try {
+      response = validateVerificationResponse(packet, createVerificationResponse(value))
+      const outputErrors = validateOutput(JSON.stringify(response))
+
+      if (outputErrors.length) {
+        throw new Error(`Verification response output safety failed: ${outputErrors.join(",")}`)
+      }
+    } catch (error) {
+      const feedback = await this.rejectWorkerSubmission({
+        runId,
+        stepId: "verify_and_check",
+        subcheckId: "ev-finding-verifier",
+        role: "finding_verifier",
+        packetDigest: packet.packetDigest,
+        output: value,
+        error
+      })
+
+      throw new Error(
+        `Verification response rejected: ${feedback.violatedInvariantIds.join(", ")}; next action=${feedback.allowedNextAction}; feedback=${path.join(this.store.runDir(runId), "verification-feedback.json")}`
+      )
+    }
+
     const append = this.appender(runId, state.reviewRevision)
     const responseArtifact = await this.store.putArtifact(runId, "verification-response", response)
     const findings = response.candidateDispositions.flatMap((disposition) => {
@@ -314,6 +753,7 @@ export class ReviewService {
       return [
         verifiedFindingSchema.parse({
           ...candidate,
+          proposedSeverity: disposition.finalSeverity ?? candidate.proposedSeverity,
           status: "verified",
           validationIds: disposition.validationIds,
           attemptedDisproof: disposition.attemptedDisproof,
@@ -328,23 +768,110 @@ export class ReviewService {
       type: "model_invocation_completed",
       stepId: "verify_and_check",
       subcheckId: "ev-finding-verifier",
-      attempt: 1,
+      attempt,
       artifactIds: [responseArtifact.artifactId],
       payloadArtifactId: responseArtifact.artifactId,
       payloadDigest: responseArtifact.digest
     })
-    await this.stage(runId, append, "verify_and_check", {
-      responseArtifactId: responseArtifact.artifactId,
-      dispositions: response.candidateDispositions,
-      checks: [],
-      blockerDecisions: findings.map((finding) => ({
-        findingId: finding.id,
-        eligible: false,
-        failedInvariantIds: ["isolated_blocker_proof", "proof_sufficient"],
-        reason: "Independent verification does not by itself establish blocking eligibility."
-      })),
-      jiraCriterionCoverage: response.jiraCriterionDispositions
-    })
+
+    if (packet.challenge) {
+      const challenged = response.candidateDispositions.find(
+        (item) => item.candidateId === packet.challenge?.findingId
+      )
+      const dispositionArtifact = await this.store.putArtifact(runId, "challenge-disposition", {
+        challengeId: packet.challenge.challengeId,
+        findingId: packet.challenge.findingId,
+        reviewRevision: packet.reviewRevision,
+        state:
+          challenged?.state === "verified"
+            ? challenged.finalSeverity &&
+              challenged.finalSeverity !==
+                packet.candidates.find((item) => item.id === challenged.candidateId)
+                  ?.proposedSeverity
+              ? "downgraded"
+              : "confirmed"
+            : challenged?.state === "dismissed"
+              ? "withdrawn"
+              : "needs_information",
+        reason: challenged?.reason ?? "Verifier omitted a usable challenge disposition.",
+        validationIds: challenged?.validationIds ?? [],
+        attemptedDisproof: challenged?.attemptedDisproof ?? "No fresh disproof was recorded."
+      })
+
+      await append({
+        type: "challenge_dispositioned",
+        stepId: "verify_and_check",
+        subcheckId: packet.challenge.findingId,
+        attempt,
+        artifactIds: [dispositionArtifact.artifactId],
+        payloadArtifactId: dispositionArtifact.artifactId,
+        payloadDigest: dispositionArtifact.digest
+      })
+    }
+
+    const unresolvedCandidateIds = response.candidateDispositions
+      .filter((item) => item.state === "needs_information")
+      .map((item) => item.candidateId)
+    const unresolvedCriterionIds = response.jiraCriterionDispositions
+      .filter((item) => item.status !== "verified")
+      .map((item) => item.criterionId)
+
+    if (unresolvedCandidateIds.length || unresolvedCriterionIds.length) {
+      const blocker = await this.store.putArtifact(runId, "verification-blocker", {
+        responseArtifactId: responseArtifact.artifactId,
+        unresolvedCandidateIds,
+        unresolvedCriterionIds,
+        reason:
+          "Every candidate and mandatory Jira criterion requires an evidence-backed terminal resolution."
+      })
+
+      await append({
+        type: "step_started",
+        stepId: "verify_and_check",
+        subcheckId: "ev-finding-verifier",
+        attempt,
+        artifactIds: [],
+        payloadDigest: canonicalDigest.json("ev.step-start.v1", {
+          stageId: "verify_and_check",
+          attempt
+        })
+      })
+      await append({
+        type: "step_blocked",
+        stepId: "verify_and_check",
+        subcheckId: "ev-finding-verifier",
+        attempt,
+        artifactIds: [blocker.artifactId],
+        payloadArtifactId: blocker.artifactId,
+        payloadDigest: blocker.digest,
+        validationErrors: [
+          ...(unresolvedCandidateIds.length ? ["verification.unresolved_candidates"] : []),
+          ...(unresolvedCriterionIds.length ? ["verification.unresolved_jira_criteria"] : [])
+        ]
+      })
+      throw new Error(
+        `Verification blocked: unresolved candidates=${unresolvedCandidateIds.length}; unresolved Jira criteria=${unresolvedCriterionIds.length}`
+      )
+    }
+
+    await this.stage(
+      runId,
+      append,
+      "verify_and_check",
+      {
+        responseArtifactId: responseArtifact.artifactId,
+        dispositions: response.candidateDispositions,
+        checks: [],
+        blockerDecisions: findings.map((finding) => ({
+          findingId: finding.id,
+          eligible: false,
+          failedInvariantIds: ["isolated_blocker_proof", "proof_sufficient"],
+          reason: "Independent verification does not by itself establish blocking eligibility."
+        })),
+        jiraCriterionCoverage: response.jiraCriterionDispositions
+      },
+      attempt
+    )
     await this.stage(runId, append, "reconcile", {
       findings,
       dismissed: response.candidateDispositions.filter((item) => item.state !== "verified"),
@@ -397,10 +924,16 @@ export class ReviewService {
     const reviewDigest = canonicalDigest.json("ev.review.v1", resultBase)
     const result: ReviewResult = { ...resultBase, reviewDigest }
     const report = renderMarkdown(result)
+    const reportErrors = validateOutput(report)
+
+    if (reportErrors.length) {
+      throw new Error(`Rendered review failed output safety validation: ${reportErrors.join(",")}`)
+    }
+
     const stage7 = await this.stage(runId, append, "render_and_quality", {
       result,
       report,
-      outputErrors: []
+      outputErrors: reportErrors
     })
     const progressedState = await this.store.state(runId)
     const stage8 = await this.stage(runId, append, "finalize", {
@@ -411,12 +944,8 @@ export class ReviewService {
       )
     })
 
-    await writeFile(
-      path.join(this.store.runDir(runId), "review.json"),
-      `${JSON.stringify(result, null, 2)}\n`,
-      { mode: 0o600 }
-    )
-    await writeFile(path.join(this.store.runDir(runId), "report.md"), report, { mode: 0o600 })
+    await this.store.writeRunFile(runId, "review.json", `${JSON.stringify(result, null, 2)}\n`)
+    await this.store.writeRunFile(runId, "report.md", report)
     await append({
       type: "run_finalized",
       stepId: "finalize",
@@ -425,6 +954,25 @@ export class ReviewService {
       payloadArtifactId: stage8.artifactId,
       payloadDigest: stage8.digest
     })
+
+    if (packet.challenge) {
+      const revalidated = await this.store.putArtifact(runId, "dependency-revalidation", {
+        challengeId: packet.challenge.challengeId,
+        findingId: packet.challenge.findingId,
+        reviewRevision: packet.reviewRevision,
+        reviewDigest
+      })
+
+      await append({
+        type: "downstream_revalidated",
+        stepId: "finalize",
+        subcheckId: packet.challenge.findingId,
+        attempt,
+        artifactIds: [revalidated.artifactId],
+        payloadArtifactId: revalidated.artifactId,
+        payloadDigest: revalidated.digest
+      })
+    }
 
     return result
   }
@@ -525,10 +1073,12 @@ export class ReviewService {
 
     const coverage = planCoverage(snapshot)
     const dimensionPlan = resolveDimensionPlan(coverage.units, profile)
+    const selectedContext = await selectContext(snapshot, config.context)
     const stage3 = await this.stage(runId, append, "coverage_and_context", {
       coverage,
       dimensionPlan,
-      context: snapshot.files.map((file) => ({ path: file.path, digest: file.digest }))
+      contextSelectionManifest: selectedContext.manifest,
+      context: selectedContext.files.map((file) => ({ path: file.path, digest: file.digest }))
     })
 
     if (input.workerMode === "harness") {
@@ -550,7 +1100,7 @@ export class ReviewService {
         dimensionPlanDigest: dimensionPlan.planDigest,
         context: {
           diff: snapshot.diff,
-          files: snapshot.files.map((file) => ({
+          files: selectedContext.files.map((file) => ({
             path: file.path,
             digest: file.digest,
             bytesBase64url: file.bytesBase64url
@@ -585,9 +1135,11 @@ export class ReviewService {
         payloadArtifactId: packetArtifact.artifactId,
         payloadDigest: packetArtifact.digest
       })
-      const analysisPacketPath = path.join(this.store.runDir(runId), "analysis-packet.json")
-
-      await writeFile(analysisPacketPath, `${JSON.stringify(packet, null, 2)}\n`, { mode: 0o600 })
+      const analysisPacketPath = await this.store.writeRunFile(
+        runId,
+        "analysis-packet.json",
+        `${JSON.stringify(packet, null, 2)}\n`
+      )
 
       return { runId, analysisPacketPath, packetDigest: packet.packetDigest }
     }
@@ -618,6 +1170,40 @@ export class ReviewService {
           "The criterion was supplied as immutable intent context, but deterministic rule analysis did not prove product-level satisfaction."
       }))
     )
+
+    if (jiraCriterionCoverage.length) {
+      const blocker = await this.store.putArtifact(runId, "verification-blocker", {
+        unresolvedCriterionIds: jiraCriterionCoverage.map((criterion) => criterion.criterionId),
+        reason:
+          "The built-in rule analyzer cannot prove Jira acceptance criteria; harness analysis and independent verification are required."
+      })
+
+      await append({
+        type: "step_started",
+        stepId: "verify_and_check",
+        subcheckId: "jira-criterion-coverage",
+        attempt: 1,
+        artifactIds: [],
+        payloadDigest: canonicalDigest.json("ev.step-start.v1", {
+          stageId: "verify_and_check",
+          attempt: 1
+        })
+      })
+      await append({
+        type: "step_blocked",
+        stepId: "verify_and_check",
+        subcheckId: "jira-criterion-coverage",
+        attempt: 1,
+        artifactIds: [blocker.artifactId],
+        payloadArtifactId: blocker.artifactId,
+        payloadDigest: blocker.digest,
+        validationErrors: ["verification.unresolved_jira_criteria"]
+      })
+      throw new Error(
+        `Run ${runId} blocked: Jira acceptance criteria require review --prepare and the harness analyzer/verifier continuation.`
+      )
+    }
+
     const stage5 = await this.stage(runId, append, "verify_and_check", {
       dispositions,
       checks: [],
@@ -672,11 +1258,40 @@ export class ReviewService {
     const reviewDigest = canonicalDigest.json("ev.review.v1", resultBase)
     const result: ReviewResult = { ...resultBase, reviewDigest }
     const report = renderMarkdown(result)
+    const reportErrors = validateOutput(report)
+
+    if (reportErrors.length) {
+      throw new Error(`Rendered review failed output safety validation: ${reportErrors.join(",")}`)
+    }
+
     const stage7 = await this.stage(runId, append, "render_and_quality", {
       result,
       report,
-      outputErrors: []
+      outputErrors: reportErrors
     })
+
+    if (snapshot.source.kind === "working_tree") {
+      const freshSnapshot = await this.git.collect(this.repositoryRoot, snapshot.source)
+
+      if (freshSnapshot.scopeDigest !== snapshot.scopeDigest) {
+        const drift = await this.store.putArtifact(runId, "scope-drift", {
+          acceptedScopeDigest: snapshot.scopeDigest,
+          liveScopeDigest: freshSnapshot.scopeDigest,
+          detectedBefore: "finalize"
+        })
+
+        await append({
+          type: "run_stale",
+          stepId: "finalize",
+          attempt: 1,
+          artifactIds: [drift.artifactId],
+          payloadArtifactId: drift.artifactId,
+          payloadDigest: drift.digest
+        })
+        throw new Error("Working tree changed after snapshot acquisition; run marked stale")
+      }
+    }
+
     const stage8 = await this.stage(runId, append, "finalize", {
       reviewDigest,
       resultArtifact: stage7.artifactId,
@@ -690,12 +1305,8 @@ export class ReviewService {
       ]
     })
 
-    await writeFile(
-      path.join(this.store.runDir(runId), "review.json"),
-      `${JSON.stringify(result, null, 2)}\n`,
-      { mode: 0o600 }
-    )
-    await writeFile(path.join(this.store.runDir(runId), "report.md"), report, { mode: 0o600 })
+    await this.store.writeRunFile(runId, "review.json", `${JSON.stringify(result, null, 2)}\n`)
+    await this.store.writeRunFile(runId, "report.md", report)
     await append({
       type: "run_finalized",
       stepId: "finalize",
@@ -714,12 +1325,13 @@ export class ReviewService {
       input: Omit<NewRunEvent, "runId" | "reviewRevision" | "attemptEpoch" | "fencingToken">
     ) => Promise<unknown>,
     stageId: StageId,
-    value: unknown
+    value: unknown,
+    attempt = 1
   ) {
     await append({
       type: "step_started",
       stepId: stageId,
-      attempt: 1,
+      attempt,
       artifactIds: [],
       payloadDigest: canonicalDigest.json("ev.step-start.v1", { stageId })
     })
@@ -728,7 +1340,7 @@ export class ReviewService {
     await append({
       type: "artifact_accepted",
       stepId: stageId,
-      attempt: 1,
+      attempt,
       artifactIds: [artifact.artifactId],
       payloadArtifactId: artifact.artifactId,
       payloadDigest: artifact.digest
@@ -736,7 +1348,7 @@ export class ReviewService {
     await append({
       type: "step_succeeded",
       stepId: stageId,
-      attempt: 1,
+      attempt,
       artifactIds: [artifact.artifactId],
       payloadArtifactId: artifact.artifactId,
       payloadDigest: artifact.digest
@@ -801,6 +1413,15 @@ export class ReviewService {
         sequence: event.sequence
       })
 
+      if (
+        event.type === "run_finalized" ||
+        event.type === "step_blocked" ||
+        event.type === "run_stale" ||
+        event.type.startsWith("publication_")
+      ) {
+        await logger.reconcileMetrics(await this.store.events(runId))
+      }
+
       return event
     }
   }
@@ -818,5 +1439,166 @@ export class ReviewService {
     const artifact = await this.store.getArtifact(runId, event.payloadArtifactId)
 
     return schema.parse(artifact.value)
+  }
+
+  private async workerAttempt(runId: string, stepId: string): Promise<number> {
+    const events = await this.store.events(runId)
+    const invocation = [...events]
+      .reverse()
+      .find((event) => event.type === "model_invocation_started" && event.stepId === stepId)
+
+    if (!invocation) {
+      throw new Error(`No worker invocation exists for ${stepId}`)
+    }
+
+    return invocation.attempt
+  }
+
+  private async rejectWorkerSubmission(input: {
+    runId: string
+    stepId: StageId
+    subcheckId: string
+    role: string
+    packetDigest: string
+    output: unknown
+    error: unknown
+  }): Promise<FeedbackEnvelope> {
+    const state = await this.store.state(input.runId)
+    const events = await this.store.events(input.runId)
+    const config = await loadConfig(this.repositoryRoot)
+    const feedbackHistory = await Promise.all(
+      events
+        .filter(
+          (event) =>
+            event.type === "feedback_issued" &&
+            event.stepId === input.stepId &&
+            event.subcheckId === input.subcheckId &&
+            event.payloadArtifactId
+        )
+        .map(async (event) => {
+          const artifact = await this.store.getArtifact<FeedbackEnvelope>(
+            input.runId,
+            event.payloadArtifactId as string
+          )
+
+          return artifact.value
+        })
+    )
+    const controller = new FeedbackController(
+      config.feedback.maxAttemptsPerSubcheck,
+      config.feedback.maxEvidenceRequestsPerSubcheck,
+      feedbackHistory
+    )
+    const failure = classifyWorkerValidationFailure(input.error)
+    const currentInvocation = [...events]
+      .reverse()
+      .find((event) => event.type === "model_invocation_started" && event.stepId === input.stepId)
+
+    if (!currentInvocation?.payloadArtifactId) {
+      throw new Error(`No committed invocation exists for ${input.stepId}`)
+    }
+
+    const feedback = controller.reject({
+      stepId: input.stepId,
+      subcheckId: input.subcheckId,
+      role: input.role,
+      attemptEpoch: currentInvocation.attemptEpoch,
+      rejectedAttemptId: currentInvocation.eventDigest,
+      effectiveInputDigest: input.packetDigest,
+      rejectionKind: failure.rejectionKind,
+      violatedInvariantIds: failure.violatedInvariantIds,
+      missingEvidenceIds: failure.missingEvidenceIds,
+      output: input.output
+    })
+    const append = this.appender(input.runId, state.reviewRevision)
+    const rejectionArtifact = await this.store.putArtifact(input.runId, "worker-rejection", {
+      stepId: input.stepId,
+      subcheckId: input.subcheckId,
+      attempt: feedback.attempt,
+      errorName: input.error instanceof Error ? input.error.name : "ValidationError",
+      message: failure.message.slice(0, 2_000),
+      outputFingerprint: feedback.outputFingerprint
+    })
+
+    await append({
+      type: "model_invocation_completed",
+      stepId: input.stepId,
+      subcheckId: input.subcheckId,
+      attempt: feedback.attempt,
+      artifactIds: [rejectionArtifact.artifactId],
+      payloadArtifactId: rejectionArtifact.artifactId,
+      payloadDigest: rejectionArtifact.digest
+    })
+    await append({
+      type: "artifact_rejected",
+      stepId: input.stepId,
+      subcheckId: input.subcheckId,
+      attempt: feedback.attempt,
+      artifactIds: [rejectionArtifact.artifactId],
+      payloadArtifactId: rejectionArtifact.artifactId,
+      payloadDigest: rejectionArtifact.digest,
+      validationErrors: feedback.violatedInvariantIds
+    })
+    const feedbackArtifact = await this.store.putArtifact(
+      input.runId,
+      "feedback-envelope",
+      feedback
+    )
+
+    await append({
+      type: "feedback_issued",
+      stepId: input.stepId,
+      subcheckId: input.subcheckId,
+      attempt: feedback.attempt,
+      artifactIds: [feedbackArtifact.artifactId],
+      payloadArtifactId: feedbackArtifact.artifactId,
+      payloadDigest: feedbackArtifact.digest
+    })
+    await this.store.writeRunFile(
+      input.runId,
+      input.stepId === "analyze" ? "analysis-feedback.json" : "verification-feedback.json",
+      `${JSON.stringify(feedback, null, 2)}\n`
+    )
+
+    if (feedback.allowedNextAction === "retry_same_step") {
+      const packetArtifact = await this.store.getArtifact(
+        input.runId,
+        currentInvocation.payloadArtifactId
+      )
+
+      await append({
+        type: "model_invocation_started",
+        stepId: input.stepId,
+        subcheckId: input.subcheckId,
+        attempt: feedback.attempt + 1,
+        artifactIds: [packetArtifact.artifactId, feedbackArtifact.artifactId],
+        payloadArtifactId: packetArtifact.artifactId,
+        payloadDigest: packetArtifact.digest
+      })
+    } else {
+      await append({
+        type: "step_started",
+        stepId: input.stepId,
+        subcheckId: input.subcheckId,
+        attempt: feedback.attempt,
+        artifactIds: [],
+        payloadDigest: canonicalDigest.json("ev.step-start.v1", {
+          stageId: input.stepId,
+          attempt: feedback.attempt
+        })
+      })
+      await append({
+        type: "step_blocked",
+        stepId: input.stepId,
+        subcheckId: input.subcheckId,
+        attempt: feedback.attempt,
+        artifactIds: [feedbackArtifact.artifactId],
+        payloadArtifactId: feedbackArtifact.artifactId,
+        payloadDigest: feedbackArtifact.digest,
+        validationErrors: feedback.violatedInvariantIds
+      })
+    }
+
+    return feedback
   }
 }

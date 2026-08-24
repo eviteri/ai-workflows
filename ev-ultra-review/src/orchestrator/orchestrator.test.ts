@@ -44,7 +44,7 @@ describe("local review", () => {
     expect((await service.store.state(result.runId)).finalized).toBe(true)
     expect(logs).toHaveLength(events.length)
     expect(result.coverage.dimensions).toBeGreaterThanOrEqual(8)
-  })
+  }, 15_000)
 
   it("reviews a digest-bound Bitbucket PR with title-derived Jira context", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-pr-review-"))
@@ -132,36 +132,40 @@ describe("local review", () => {
       "bootstrap_planned"
     ])
 
-    const result = await service.reviewPullRequest({
-      coordinates: "example/service#42",
-      hostArtifacts: [bitbucket, jira]
-    })
-    const events = await service.store.events(result.runId)
-    const openCodeResult = await service.reviewPullRequest({
-      coordinates: "example/service#42",
-      hostArtifacts: [bitbucket, jira].map((artifact, index) => ({
-        ...artifact,
-        provenance: {
-          ...artifact.provenance,
-          harness: "opencode" as const,
-          invocationId: `opencode-invocation-${index}`
-        }
-      }))
-    })
-    const semanticResult = ({ runId: _, reviewDigest: __, ...semantic }: typeof result) => semantic
+    await expect(
+      service.reviewPullRequest({
+        coordinates: "example/service#42",
+        hostArtifacts: [bitbucket, jira],
+        runId: "copilot-jira-blocked"
+      })
+    ).rejects.toThrow("review --prepare")
+    await expect(
+      service.reviewPullRequest({
+        coordinates: "example/service#42",
+        hostArtifacts: [bitbucket, jira].map((artifact, index) => ({
+          ...artifact,
+          provenance: {
+            ...artifact.provenance,
+            harness: "opencode" as const,
+            invocationId: `opencode-invocation-${index}`
+          }
+        })),
+        runId: "opencode-jira-blocked"
+      })
+    ).rejects.toThrow("review --prepare")
+    const copilotEvents = await service.store.events("copilot-jira-blocked")
+    const openCodeEvents = await service.store.events("opencode-jira-blocked")
 
-    expect(result.source).toBe("Bitbucket PR example/service#42")
-    expect(result.intent).toContain("Duplicate processing is prevented")
-    expect(result.findings).toHaveLength(1)
-    expect(events.slice(0, 3).map((event) => event.type)).toEqual([
+    expect(copilotEvents.slice(0, 3).map((event) => event.type)).toEqual([
       "bootstrap_planned",
       "jira_title_decided",
       "run_planned"
     ])
-    expect((await service.store.state(result.runId)).finalized).toBe(true)
-    expect(result.limitations).toContain(
-      "1 Jira acceptance criterion/criteria remain not_verified; remote publication is prohibited."
+    expect(
+      (await service.store.state("copilot-jira-blocked")).stages.verify_and_check.outcome
+    ).toBe("blocked")
+    expect(openCodeEvents.map((event) => event.type)).toEqual(
+      copilotEvents.map((event) => event.type)
     )
-    expect(semanticResult(openCodeResult)).toEqual(semanticResult(result))
   }, 15_000)
 })

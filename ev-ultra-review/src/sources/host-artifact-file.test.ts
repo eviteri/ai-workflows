@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
@@ -58,5 +58,14 @@ describe("host artifact file handoff", () => {
     await expect(writeHostArtifactFile("artifact.json", artifact, root)).rejects.toMatchObject({
       code: "EEXIST"
     })
+  })
+
+  it("does not follow a symlink across the handoff boundary", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-host-artifact-link-"))
+
+    await writeFile(path.join(root, "target.json"), "{}")
+    await symlink(path.join(root, "target.json"), path.join(root, "link.json"))
+
+    await expect(readHostArtifactFile("link.json", root)).rejects.toThrow("non-symlink")
   })
 })

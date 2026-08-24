@@ -1,4 +1,4 @@
-import { appendFile, mkdir } from "node:fs/promises"
+import { appendFile, mkdir, rename, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { redact } from "../security/redaction.js"
 import type { RunEvent } from "../domain/events.js"
@@ -64,6 +64,19 @@ export class OperationalLogger {
       `${JSON.stringify({ schemaVersion: 1, timestamp: new Date().toISOString(), ...value, message: cleaned.value, redacted: cleaned.changed })}\n`,
       { mode: 0o600 }
     )
+  }
+
+  async reconcileMetrics(events: RunEvent[]): Promise<MetricEvent[]> {
+    const metrics = authoritativeMetrics(events)
+    const destination = path.join(this.runDirectory, "metrics.jsonl")
+    const temporary = `${destination}.${process.pid}.tmp`
+    const content = metrics.map((item) => JSON.stringify(item)).join("\n")
+
+    await mkdir(this.runDirectory, { recursive: true, mode: 0o700 })
+    await writeFile(temporary, content ? `${content}\n` : "", { mode: 0o600 })
+    await rename(temporary, destination)
+
+    return metrics
   }
 }
 

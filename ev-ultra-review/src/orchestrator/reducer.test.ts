@@ -8,13 +8,14 @@ const event = (
   previousEventDigest: string,
   type: RunEventType,
   stepId: string,
-  artifactIds: string[] = []
+  artifactIds: string[] = [],
+  reviewRevision = 1
 ): RunEvent => ({
   schemaVersion: 1,
   workflowVersion: "1.0.0",
   runId: "r",
   sequence,
-  reviewRevision: 1,
+  reviewRevision,
   stepId,
   attempt: 1,
   attemptEpoch: 1,
@@ -55,5 +56,25 @@ describe("workflow reducer", () => {
     expect(() => reduceEvent(state, event(5, "e4", "step_succeeded", STAGES[0]))).toThrow(
       /artifacts/
     )
+  })
+
+  it("increments a Jira refresh revision and invalidates every stage", () => {
+    const state = initialState("r")
+
+    state.bootstrap = "run_planned"
+    state.finalized = true
+    state.lastSequence = 10
+    state.lastEventDigest = "e10"
+
+    for (const id of STAGES) {
+      state.stages[id] = { id, outcome: "succeeded", attempt: 1, artifactIds: [id], errors: [] }
+    }
+
+    let next = reduceEvent(state, event(11, "e10", "jira_refreshed", "refresh-jira", ["j"]))
+
+    expect(next.reviewRevision).toBe(2)
+    expect(next.finalized).toBe(false)
+    next = reduceEvent(next, event(12, "e11", "downstream_invalidated", "refresh-jira", ["j"], 2))
+    expect(STAGES.every((id) => next.stages[id].outcome === "pending")).toBe(true)
   })
 })

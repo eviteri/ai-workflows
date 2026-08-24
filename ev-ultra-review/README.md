@@ -48,6 +48,7 @@ node bin/ev-ultra-review.mjs inspect <run-id>
 node bin/ev-ultra-review.mjs inspect <run-id> --json
 node bin/ev-ultra-review.mjs audit <run-id>
 node bin/ev-ultra-review.mjs resume <run-id>
+node bin/ev-ultra-review.mjs eval
 ```
 
 Record human counterevidence:
@@ -56,9 +57,11 @@ Record human counterevidence:
 node bin/ev-ultra-review.mjs challenge <run-id> <finding-id> --statement "The caller rejects this value before the changed path."
 ```
 
-The default `review` operation is read-only except for ignored local run artifacts under `.ev-ultra-review/runs/`. Working-tree analysis reads accepted immutable bytes and carries the documented non-atomic snapshot limitation. `.ev-ultra-review/**` is always excluded from scope, even without a `.gitignore`.
+For a finalized harness review, this preserves the old revision, invalidates verification through finalization, and writes a challenge-bound `verification-packet.json`. Run the independent verifier again and submit it with `submit-verification`; confirmed, downgraded, withdrawn, and needs-information outcomes remain explicit ledger artifacts.
 
-Version 0.5 implements local sources plus read-only Bitbucket PR ingestion through strict host-artifact files. The active Copilot/OpenCode agent obtains credential-free results from its already-authenticated capabilities; EV normalizes, digest-binds, persists, and validates them. The local repository must contain the exact PR base/head commits, and its changed paths must match the complete Bitbucket diffstat. Jira refresh and remote publication still fail closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease.
+The default `review` operation is read-only except for ignored local run artifacts under `.ev-ultra-review/runs/`. Working-tree acquisition records repository/index identity, before/after porcelain state, per-file `lstat`/open-handle/`fstat` evidence, exact byte digests, and non-followed symlink dispositions; it retries ordinary drift three times and carries the documented non-atomic hostile-process limitation. Finalization re-collects the live scope and marks drift stale. Committed ranges read bytes from the selected head Git object rather than the current checkout. `.ev-ultra-review/**` is always excluded from scope, even without a `.gitignore`.
+
+Version 0.5 implements local sources plus read-only Bitbucket PR ingestion through strict host-artifact files. The active Copilot/OpenCode agent obtains credential-free results from its already-authenticated capabilities; EV normalizes, digest-binds, persists, and validates them. The local repository must contain the exact PR base/head commits, and its changed paths must match the complete Bitbucket diffstat. Remote publication still fails closed. Publication additionally requires an available host write capability, identity, policy/approval, fresh-head check, coordinates, output scan, and shared lease.
 
 Prepare a complete result from an existing host capability without manually calculating a digest:
 
@@ -78,10 +81,11 @@ Prepare one `tracker.jira.issue.read` artifact for every Jira key found in the P
 node bin/ev-ultra-review.mjs review \
   --bitbucket-pr workspace/repository#123 \
   --bitbucket-artifact /tmp/bitbucket-artifact.json \
-  --jira-artifact /tmp/PROJ-123-artifact.json
+  --jira-artifact /tmp/PROJ-123-artifact.json \
+  --prepare
 ```
 
-`--jira-artifact` is repeatable. Missing, duplicate, unexpected, incomplete, credential-bearing, digest-modified, coordinate-mismatched, cross-harness, or non-open PR artifacts are rejected before analysis. Prepared output files are created with owner-only permissions and are never overwritten implicitly.
+`--jira-artifact` is repeatable. Missing, duplicate, unexpected, incomplete, credential-bearing, digest-modified, coordinate-mismatched, cross-harness, or non-open PR artifacts are rejected before analysis. Prepared output files are created with owner-only permissions and are never overwritten implicitly. A Jira-bearing PR must use `--prepare`; the built-in rule runner cannot prove product acceptance criteria and therefore blocks instead of finalizing them as unverified limitations.
 
 To use the installed harness analyzer and verifier instead of the built-in deterministic rule runner, prepare the review and continue it through strict response files:
 
@@ -96,7 +100,18 @@ node bin/ev-ultra-review.mjs submit-analysis <run-id> --artifact /tmp/analysis-r
 node bin/ev-ultra-review.mjs submit-verification <run-id> --artifact /tmp/verification-response.json
 ```
 
-The first command commits acquisition, profiling, exhaustive coverage, and selected immutable context before writing `analysis-packet.json`. After a complete analyzer response, EV writes `verification-packet.json` for an independent verifier. Worker responses are unsigned JSON; EV computes their digests, enforces run/revision/packet/harness bindings, rejects missing or duplicated unit/dimension/candidate/Jira dispositions, and alone advances the ledger. See the installed `ev-ultra-review` skill's worker-handoff reference for the response contract.
+The first command commits acquisition, profiling, exhaustive coverage, and a deterministic context-selection manifest before writing `analysis-packet.json`. For committed sources, context is selected within the configured file/byte budget from changed files, direct relative imports, repository instructions/manifests, and related tests, in stable priority/path order. Mandatory changed bytes never truncate silently. After a complete analyzer response, EV writes `verification-packet.json` for an independent verifier. Worker responses are unsigned JSON; EV computes their digests, enforces run/revision/packet/harness bindings, rejects missing or duplicated unit/dimension/candidate/Jira dispositions and unsafe output, and alone advances the ledger. See the installed `ev-ultra-review` skill's worker-handoff reference for the response contract.
+
+Malformed correctable responses create durable rejection and feedback events and may be resubmitted against the unchanged packet. The lifetime budget is restored from the ledger on every command, identical output blocks early, and stale packet/run/revision/harness bindings block without consuming pointless retries.
+
+After Jira source text is authoritatively corrected, prepare a fresh artifact for every required title key and run:
+
+```bash
+node bin/ev-ultra-review.mjs refresh-jira <run-id> \
+  --jira-artifact /tmp/PROJ-123-refreshed.json
+```
+
+The refresh records old/new issue and criterion digests, increments the global review revision, invalidates all Jira-dependent stages, and writes a new `analysis-packet.json`. It never accepts operator notes as a substitute for corrected Jira ADF.
 
 ## Run artifacts
 
@@ -105,11 +120,13 @@ Each run is stored at `.ev-ultra-review/runs/<run-id>/`:
 - `events.jsonl` — authoritative SHA-256 hash-chained events
 - `ledger-head.json` — expected final sequence/digest, detecting suffix rollback
 - `state.json` — disposable projection rebuilt from replay
+- `run.lock` — persistent path protected by an OS advisory lock while the store writes
+- `metrics.jsonl` — reproducible low-cardinality metrics derived from authoritative events
 - `artifacts/<digest>.json` — immutable typed payloads
 - `review.json` — canonical review result
 - `report.md` — stable human rendering
 
-`audit` validates event order, chain links, checkpoint, artifact IDs/digests, and reducer transitions. It never trusts `state.json` as workflow truth.
+`audit` validates event order, revision, chain links, checkpoint, artifact IDs/digests, and reducer transitions, rebuilds `state.json`, and reconciles metrics from ledger truth. It never trusts either derived file as workflow truth. `resume` additionally adopts only a complete hash-valid suffix written after the old checkpoint and quarantines an unparseable final crash fragment before recording `ledger_recovered`. A complete invalid event remains corruption and is never truncated.
 
 ## Install into your existing harnesses
 
@@ -160,14 +177,16 @@ Use `npm run format` to format maintained project files. Prettier and ESLint exc
 
 `npm run validate` starts with the formatting check and runs the local deterministic suite. Optional live host qualification is operator-owned because model selection and authenticated Jira/Bitbucket capabilities belong to the existing Copilot/OpenCode installation. A missing live environment is unavailable, never a pass.
 
+`npm run eval` invokes the packaged CLI and writes an inspectable bundle under `.ev-ultra-review/eval-results/<id>/` containing the summary, scenario JSONL, step-integrity results, secret scan, and qualification manifest. The deterministic bundle is explicitly marked preliminary and `liveModelQualification: not_run`; it cannot qualify a Copilot/OpenCode model binding by itself.
+
 ## Architecture
 
 - `src/orchestrator/` — reducer, feedback budgets, and `ReviewService`
-- `src/persistence/` — inspectable JSONL run store and replay
+- `src/persistence/` — inspectable JSONL run store, OS advisory locking, recovery, and replay
 - `src/sources/` — immutable local Git change collection
 - `src/normalization/` — deterministic Jira-key and ADF normalization
 - `src/domain/host-artifact.ts` — digest-bound normalized handoff from existing host capabilities
-- `src/context/` and `src/review/` — profile, exhaustive coverage, policy matrix, analysis, verification, and rendering
+- `src/context/` and `src/review/` — profile, bounded context selection, exhaustive coverage, versioned policy manifests/matrix, analysis, verification, and rendering
 - `src/publication/` — Conventional Comments and deterministic authority gates
 - `src/security/` — package-owned canonicalization, redaction, and output validation
 - `harnesses/` — host-specific personal-agent templates and ownership-safe installers; see [the harness compatibility guide](harnesses/README.md)

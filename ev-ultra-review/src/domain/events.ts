@@ -20,6 +20,7 @@ export const EVENT_TYPES = [
   "step_blocked",
   "challenge_received",
   "challenge_dispositioned",
+  "jira_refreshed",
   "downstream_invalidated",
   "downstream_revalidated",
   "ledger_recovered",

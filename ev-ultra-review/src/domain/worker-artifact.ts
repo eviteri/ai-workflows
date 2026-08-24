@@ -145,7 +145,18 @@ const verificationPacketBaseSchema = z
     jiraIssueKeys: z.array(z.string().regex(/^[A-Z][A-Z0-9]+-\d+$/u)),
     candidates: z.array(candidateFindingSchema),
     evidence: z.array(evidenceSchema),
-    jiraCriteria: z.array(jiraCriterionSchema)
+    jiraCriteria: z.array(jiraCriterionSchema),
+    challenge: z
+      .object({
+        challengeId: z.string().min(1),
+        findingId: z.string().min(1),
+        priorReviewRevision: z.number().int().positive(),
+        priorReviewDigest: digestSchema,
+        statement: z.string().min(1).max(10_000),
+        statementDigest: digestSchema
+      })
+      .strict()
+      .optional()
   })
   .strict()
 
@@ -171,6 +182,7 @@ const verificationResponseBaseSchema = z
           validationIds: z.array(z.string()),
           attemptedDisproof: z.string().min(1),
           confidence: z.enum(["high", "medium", "low"]),
+          finalSeverity: z.enum(["critical", "major", "minor"]).optional(),
           remediationDirection: z.string().min(1),
           reason: z.string().min(1)
         })
@@ -232,6 +244,16 @@ export const createVerificationPacket = (
 
   if (parsed.jiraCriteria.some((criterion) => !parsed.jiraIssueKeys.includes(criterion.issueKey))) {
     throw new Error("Verification packet Jira criterion is not bound to a required issue")
+  }
+
+  if (
+    parsed.challenge &&
+    (parsed.challenge.statementDigest !==
+      canonicalDigest.json("ev.challenge-statement.v1", parsed.challenge.statement) ||
+      parsed.challenge.priorReviewRevision >= parsed.reviewRevision ||
+      !parsed.candidates.some((candidate) => candidate.id === parsed.challenge?.findingId))
+  ) {
+    throw new Error("Verification packet challenge binding mismatch")
   }
 
   assertPacketSize(parsed)
@@ -425,6 +447,7 @@ export const validateVerificationResponse = (
     response.jiraCriterionDispositions.map((item) => item.criterionId)
   )
   const evidenceIds = new Set(packet.evidence.map((item) => item.id))
+  const severityRank = { minor: 1, major: 2, critical: 3 } as const
 
   for (const disposition of response.candidateDispositions) {
     if (!disposition.validationIds.every((id) => evidenceIds.has(id))) {
@@ -438,6 +461,24 @@ export const validateVerificationResponse = (
     if (disposition.state === "verified" && disposition.confidence === "low") {
       throw new Error("Low-confidence candidate cannot be verified")
     }
+
+    const candidate = packet.candidates.find((item) => item.id === disposition.candidateId)
+
+    if (
+      disposition.finalSeverity &&
+      (disposition.state !== "verified" ||
+        !candidate ||
+        severityRank[disposition.finalSeverity] > severityRank[candidate.proposedSeverity])
+    ) {
+      throw new Error("Verification cannot upgrade severity or revise a dismissed candidate")
+    }
+  }
+
+  if (
+    packet.challenge &&
+    !response.candidateDispositions.some((item) => item.candidateId === packet.challenge?.findingId)
+  ) {
+    throw new Error("Challenge response omitted the challenged finding")
   }
 
   for (const disposition of response.jiraCriterionDispositions) {

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { open, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { canonicalDigest } from "../security/canonical-digest.js"
@@ -5,6 +6,7 @@ import { WORKFLOW_VERSION, initialState, type ReviewState } from "../domain/work
 import { replay } from "../orchestrator/reducer.js"
 import type { Artifact } from "../domain/artifacts.js"
 import type { NewRunEvent, RunEvent } from "../domain/events.js"
+import { PlatformRunLockProvider, type RunLockLease } from "./run-lock.js"
 
 export class LedgerCorruption extends Error {
   override name = "LedgerCorruption"
@@ -12,8 +14,15 @@ export class LedgerCorruption extends Error {
 
 export class JsonlRunStore {
   readonly runsRoot: string
+  private activeLock: RunLockLease | undefined
+  private activeLockRunId: string | undefined
+  private releaseTimer: NodeJS.Timeout | undefined
+  private appendInProgress = false
 
-  constructor(readonly repositoryRoot: string) {
+  constructor(
+    readonly repositoryRoot: string,
+    private readonly lockProvider = new PlatformRunLockProvider()
+  ) {
     this.runsRoot = path.join(repositoryRoot, ".ev-ultra-review", "runs")
   }
 
@@ -39,14 +48,29 @@ export class JsonlRunStore {
 
     try {
       await stat(destination)
-    } catch {
-      const temp = `${destination}.${process.pid}.tmp`
+      await this.getArtifact(runId, digest)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw error
+      }
 
-      await writeFile(temp, `${JSON.stringify(artifact)}\n`, { mode: 0o600 })
-      await rename(temp, destination)
+      await this.atomicJson(destination, artifact)
     }
 
     return artifact
+  }
+
+  async writeRunFile(runId: string, fileName: string, value: string): Promise<string> {
+    if (!/^[a-zA-Z0-9._-]+$/.test(fileName)) {
+      throw new Error("Invalid run file name")
+    }
+
+    await this.initialize(runId)
+    const destination = path.join(this.runDir(runId), fileName)
+
+    await this.atomicText(destination, value)
+
+    return destination
   }
 
   async getArtifact<T = unknown>(runId: string, artifactId: string): Promise<Artifact<T>> {
@@ -83,6 +107,144 @@ export class JsonlRunStore {
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as RunEvent)
+
+    await this.validateEventStream(runId, events)
+    const previous = events.at(-1)?.eventDigest ?? "GENESIS"
+
+    const head = JSON.parse(
+      await readFile(path.join(this.runDir(runId), "ledger-head.json"), "utf8")
+    ) as { sequence: number; eventDigest: string }
+
+    if (head.sequence !== events.length || head.eventDigest !== previous) {
+      throw new LedgerCorruption("Ledger checkpoint mismatch or suffix rollback")
+    }
+
+    replay(runId, events)
+
+    return events
+  }
+
+  async recover(runId: string): Promise<{
+    recovered: boolean
+    adoptedEvents: number
+    quarantinedBytes: number
+  }> {
+    await this.initialize(runId)
+    const directory = this.runDir(runId)
+    const lock = await this.acquireLock(runId, directory)
+
+    try {
+      await this.lockProvider.assertHeld(lock)
+      const ledgerPath = path.join(directory, "events.jsonl")
+      const text = await readFile(ledgerPath, "utf8")
+      const lines = text.split("\n")
+      const endedWithNewline = text.endsWith("\n")
+      const events: RunEvent[] = []
+      let quarantined = ""
+
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index]
+
+        if (!line) {
+          continue
+        }
+
+        try {
+          events.push(JSON.parse(line) as RunEvent)
+        } catch (error) {
+          const isFinalFragment = index === lines.length - 1 && !endedWithNewline
+
+          if (!isFinalFragment) {
+            throw new LedgerCorruption(
+              `Unparseable complete ledger event at line ${index + 1}: ${error instanceof Error ? error.message : "invalid JSON"}`
+            )
+          }
+
+          quarantined = line
+        }
+      }
+
+      await this.validateEventStream(runId, events)
+      let head: { sequence: number; eventDigest: string }
+
+      try {
+        head = JSON.parse(await readFile(path.join(directory, "ledger-head.json"), "utf8")) as {
+          sequence: number
+          eventDigest: string
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw error
+        }
+
+        head = { sequence: 0, eventDigest: "GENESIS" }
+      }
+
+      if (
+        head.sequence > events.length ||
+        (head.sequence === 0
+          ? head.eventDigest !== "GENESIS"
+          : events[head.sequence - 1]?.eventDigest !== head.eventDigest)
+      ) {
+        throw new LedgerCorruption("Ledger checkpoint does not identify a valid event prefix")
+      }
+
+      const adoptedEvents = events.length - head.sequence
+
+      if (!adoptedEvents && !quarantined) {
+        return { recovered: false, adoptedEvents: 0, quarantinedBytes: 0 }
+      }
+
+      if (quarantined) {
+        const quarantinePath = path.join(directory, `events.torn.${Date.now()}.${randomUUID()}.bin`)
+
+        await writeFile(quarantinePath, Buffer.from(quarantined, "utf8"), { mode: 0o600 })
+        await this.atomicText(
+          ledgerPath,
+          events.map((event) => JSON.stringify(event)).join("\n") + "\n"
+        )
+      }
+
+      const finalDigest = events.at(-1)?.eventDigest ?? "GENESIS"
+
+      await this.atomicJson(path.join(directory, "ledger-head.json"), {
+        sequence: events.length,
+        eventDigest: finalDigest
+      })
+      const recoveryArtifact = await this.putArtifact(runId, "ledger-recovery", {
+        adoptedEvents,
+        quarantinedBytes: Buffer.byteLength(quarantined, "utf8"),
+        recoveredThroughSequence: events.length,
+        recoveredHeadDigest: finalDigest
+      })
+      const state = events.length ? replay(runId, events) : initialState(runId)
+
+      await this.append(runId, {
+        runId,
+        reviewRevision: state.reviewRevision,
+        stepId: "recovery",
+        attempt: 1,
+        attemptEpoch: 1,
+        fencingToken: lock.fencingToken,
+        type: "ledger_recovered",
+        payloadArtifactId: recoveryArtifact.artifactId,
+        artifactIds: [recoveryArtifact.artifactId],
+        payloadDigest: recoveryArtifact.digest
+      })
+
+      return {
+        recovered: true,
+        adoptedEvents,
+        quarantinedBytes: Buffer.byteLength(quarantined, "utf8")
+      }
+    } finally {
+      if (this.activeLock) {
+        this.scheduleLockRelease()
+      }
+    }
+  }
+
+  private async validateEventStream(runId: string, events: RunEvent[]): Promise<void> {
     let previous = "GENESIS"
 
     for (let index = 0; index < events.length; index += 1) {
@@ -102,24 +264,10 @@ export class JsonlRunStore {
         throw new LedgerCorruption(`Invalid event at sequence ${index + 1}`)
       }
 
-      for (const id of event.artifactIds) {
-        await this.getArtifact(runId, id)
-      }
+      await this.validateEventReferences(runId, event)
 
       previous = supplied
     }
-
-    const head = JSON.parse(
-      await readFile(path.join(this.runDir(runId), "ledger-head.json"), "utf8")
-    ) as { sequence: number; eventDigest: string }
-
-    if (head.sequence !== events.length || head.eventDigest !== previous) {
-      throw new LedgerCorruption("Ledger checkpoint mismatch or suffix rollback")
-    }
-
-    replay(runId, events)
-
-    return events
   }
 
   async state(runId: string): Promise<ReviewState> {
@@ -128,23 +276,40 @@ export class JsonlRunStore {
     return events.length ? replay(runId, events) : initialState(runId)
   }
 
-  async append(runId: string, input: NewRunEvent): Promise<RunEvent> {
+  async rebuildState(runId: string): Promise<ReviewState> {
     await this.initialize(runId)
-    const dir = this.runDir(runId)
-    const lockPath = path.join(dir, "run.lock")
-    let lock
+    const lock = await this.acquireLock(runId, this.runDir(runId))
 
     try {
-      lock = await open(lockPath, "wx", 0o600)
-    } catch {
-      throw new Error("Run store lock unavailable")
+      await this.lockProvider.assertHeld(lock)
+      const state = await this.state(runId)
+
+      await this.atomicJson(path.join(this.runDir(runId), "state.json"), state)
+
+      return state
+    } finally {
+      this.scheduleLockRelease()
+    }
+  }
+
+  async append(runId: string, input: NewRunEvent): Promise<RunEvent> {
+    if (this.appendInProgress) {
+      throw new Error("Concurrent appends through one run store instance are not supported")
     }
 
+    this.appendInProgress = true
+
     try {
+      await this.initialize(runId)
+      const dir = this.runDir(runId)
+      const lock = await this.acquireLock(runId, dir)
+
+      await this.lockProvider.assertHeld(lock)
       const existing = await this.eventsIfInitialized(runId)
       const previous = existing.at(-1)?.eventDigest ?? "GENESIS"
       const base = {
         ...input,
+        fencingToken: lock.fencingToken,
         schemaVersion: 1 as const,
         workflowVersion: WORKFLOW_VERSION,
         sequence: existing.length + 1,
@@ -156,10 +321,12 @@ export class JsonlRunStore {
         eventDigest: canonicalDigest.json("ev.event.v1", base, "ev.event.v1")
       } satisfies RunEvent
 
+      await this.validateEventReferences(runId, event)
       replay(runId, [...existing, event])
       const ledger = await open(path.join(dir, "events.jsonl"), "a", 0o600)
 
       try {
+        await this.lockProvider.assertHeld(lock)
         await ledger.write(`${JSON.stringify(event)}\n`)
         await ledger.sync()
       } finally {
@@ -174,9 +341,56 @@ export class JsonlRunStore {
 
       return event
     } finally {
-      await lock.close()
-      await import("node:fs/promises").then(({ unlink }) => unlink(lockPath).catch(() => undefined))
+      this.appendInProgress = false
+
+      if (this.activeLock) {
+        this.scheduleLockRelease()
+      }
     }
+  }
+
+  private async acquireLock(runId: string, runDirectory: string): Promise<RunLockLease> {
+    if (this.releaseTimer) {
+      clearTimeout(this.releaseTimer)
+      this.releaseTimer = undefined
+    }
+
+    if (this.activeLock && this.activeLockRunId === runId) {
+      await this.lockProvider.assertHeld(this.activeLock)
+
+      return this.activeLock
+    }
+
+    if (this.activeLock) {
+      const previous = this.activeLock
+
+      this.activeLock = undefined
+      this.activeLockRunId = undefined
+      await this.lockProvider.release(previous)
+    }
+
+    this.activeLock = await this.lockProvider.acquire(runDirectory)
+    this.activeLockRunId = runId
+
+    return this.activeLock
+  }
+
+  private scheduleLockRelease(): void {
+    if (this.releaseTimer) {
+      clearTimeout(this.releaseTimer)
+    }
+
+    this.releaseTimer = setTimeout(() => {
+      const lease = this.activeLock
+
+      this.activeLock = undefined
+      this.activeLockRunId = undefined
+      this.releaseTimer = undefined
+
+      if (lease) {
+        void this.lockProvider.release(lease)
+      }
+    }, 25)
   }
 
   private async eventsIfInitialized(runId: string): Promise<RunEvent[]> {
@@ -191,12 +405,36 @@ export class JsonlRunStore {
     }
   }
 
+  private async validateEventReferences(runId: string, event: RunEvent): Promise<void> {
+    const artifacts = new Map(
+      await Promise.all(
+        event.artifactIds.map(async (artifactId) => {
+          const artifact = await this.getArtifact(runId, artifactId)
+
+          return [artifactId, artifact] as const
+        })
+      )
+    )
+
+    if (event.payloadArtifactId) {
+      const payload = artifacts.get(event.payloadArtifactId)
+
+      if (!payload || payload.digest !== event.payloadDigest) {
+        throw new LedgerCorruption("Event payload artifact reference or digest mismatch")
+      }
+    }
+  }
+
   private async atomicJson(destination: string, value: unknown): Promise<void> {
+    await this.atomicText(destination, `${JSON.stringify(value, null, 2)}\n`)
+  }
+
+  private async atomicText(destination: string, value: string): Promise<void> {
     const temp = `${destination}.${process.pid}.tmp`
     const handle = await open(temp, "w", 0o600)
 
     try {
-      await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`)
+      await handle.writeFile(value)
       await handle.sync()
     } finally {
       await handle.close()

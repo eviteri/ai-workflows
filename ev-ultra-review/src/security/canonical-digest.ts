@@ -23,10 +23,7 @@ const projectionFields = new Map<string, readonly string[]>([
 ])
 
 const assertIJson = (value: unknown, seen = new Set<object>()): void => {
-  if (
-    typeof value === "number" &&
-    (!Number.isFinite(value) || (!Number.isSafeInteger(value) && !Number.isInteger(value)))
-  ) {
+  if (typeof value === "number" && !Number.isFinite(value)) {
     throw new TypeError("Non-I-JSON number")
   }
 

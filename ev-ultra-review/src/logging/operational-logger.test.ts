@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { OperationalLogger } from "./operational-logger.js"
+import type { RunEvent } from "../domain/events.js"
 
 describe("operational logger", () => {
   it("writes redacted JSONL records without retaining a detected secret", async () => {
@@ -18,5 +19,37 @@ describe("operational logger", () => {
 
     expect(output).toContain("[REDACTED]")
     expect(output).not.toContain("abcdefghijklmnopqrstuvwxyz")
+  })
+
+  it("rebuilds exactly one authoritative metric per qualifying ledger event", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ev-metrics-"))
+    const logger = new OperationalLogger(root)
+    const event = {
+      schemaVersion: 1,
+      workflowVersion: "1.0.0",
+      runId: "run",
+      sequence: 1,
+      reviewRevision: 1,
+      stepId: "analyze",
+      attempt: 1,
+      attemptEpoch: 1,
+      fencingToken: "fence",
+      type: "step_succeeded",
+      timestamp: "2026-08-23T12:00:00.000Z",
+      artifactIds: ["artifact"],
+      payloadDigest: "digest",
+      previousEventDigest: "GENESIS",
+      eventDigest: "event"
+    } satisfies RunEvent
+
+    await logger.reconcileMetrics([event])
+    await logger.reconcileMetrics([event])
+    const lines = (await readFile(path.join(root, "metrics.jsonl"), "utf8")).trim().split("\n")
+
+    expect(lines).toHaveLength(1)
+    expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
+      metricId: "ev_review_stage_outcome_total",
+      sequence: 1
+    })
   })
 })

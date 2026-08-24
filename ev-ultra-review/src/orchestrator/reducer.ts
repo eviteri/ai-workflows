@@ -17,10 +17,11 @@ export const reduceEvent = (state: ReviewState, event: RunEvent): ReviewState =>
 
   if (
     event.runId !== state.runId ||
+    event.reviewRevision !== state.reviewRevision ||
     event.sequence !== state.lastSequence + 1 ||
     event.previousEventDigest !== state.lastEventDigest
   ) {
-    throw new InvalidTransition("Event identity, sequence, or chain mismatch")
+    throw new InvalidTransition("Event identity, revision, sequence, or chain mismatch")
   }
 
   const next = structuredClone(state)
@@ -117,6 +118,32 @@ export const reduceEvent = (state: ReviewState, event: RunEvent): ReviewState =>
 
       next.reviewRevision += 1
       next.finalized = false
+      break
+    case "jira_refreshed":
+      if (!next.finalized && !STAGES.some((id) => next.stages[id].outcome === "blocked")) {
+        throw new InvalidTransition("Jira refresh requires finalized or blocked prior work")
+      }
+
+      next.reviewRevision += 1
+      next.finalized = false
+      break
+    case "downstream_invalidated":
+      if (next.finalized || next.reviewRevision <= 1) {
+        throw new InvalidTransition("Downstream invalidation requires a challenged revision")
+      }
+
+      for (const id of STAGES.slice(
+        event.stepId === "refresh-jira" ? 0 : STAGES.indexOf("verify_and_check")
+      )) {
+        next.stages[id] = { id, outcome: "pending", attempt: 0, artifactIds: [], errors: [] }
+      }
+
+      break
+    case "downstream_revalidated":
+      if (!next.finalized) {
+        throw new InvalidTransition("Downstream revalidation requires a finalized revision")
+      }
+
       break
     default:
       break

@@ -30,7 +30,7 @@ const runSmokeReview = async () => {
 }
 
 describe("ev-ultra-review CLI", () => {
-  it("completes a local read-only smoke review", async () => runSmokeReview())
+  it("completes a local read-only smoke review", async () => runSmokeReview(), 15_000)
 
   it("prepares host artifacts and completes a read-only Bitbucket PR review", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ev-cli-pr-smoke-"))
@@ -86,7 +86,28 @@ describe("ev-ultra-review CLI", () => {
       JSON.stringify({
         id: "10001",
         key: "PROJ-123",
-        fields: { description: { type: "doc", content: [] } },
+        fields: {
+          description: {
+            type: "doc",
+            content: [
+              {
+                type: "heading",
+                content: [{ type: "text", text: "Acceptance Criteria" }]
+              },
+              {
+                type: "bulletList",
+                content: [
+                  {
+                    type: "listItem",
+                    content: [
+                      { type: "paragraph", content: [{ type: "text", text: "Value is two" }] }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
         documentFormat: "adf",
         completeness: "complete"
       })
@@ -139,6 +160,23 @@ describe("ev-ultra-review CLI", () => {
     const analysisPacket = JSON.parse(
       await readFile(path.join(runDirectory, "analysis-packet.json"), "utf8")
     )
+    const sourceEvidenceId = analysisPacket.context.files[0].digest
+    const diffEvidenceId = analysisPacket.units[0].evidenceIds[0]
+    const candidate = {
+      id: "candidate-1",
+      title: "Changed value may violate its caller contract",
+      location: {
+        path: "app.ts",
+        side: "new",
+        line: 1,
+        revision: { kind: "commit", commitSha: headSha }
+      },
+      claim: "The changed value reaches a caller that expects the previous value.",
+      impact: "A caller could observe an incompatible result.",
+      affectedPath: ["app.ts", "consumer"],
+      proposedSeverity: "minor",
+      evidenceIds: [sourceEvidenceId, diffEvidenceId]
+    }
     const analysisResponse = {
       schemaVersion: 1,
       kind: "analysis_response",
@@ -153,33 +191,52 @@ describe("ev-ultra-review CLI", () => {
       },
       evidence: [
         {
-          id: analysisPacket.context.files[0].digest,
+          id: sourceEvidenceId,
           kind: "source_context",
           summary: `Accepted immutable content for ${analysisPacket.context.files[0].path}`,
-          artifactId: analysisPacket.context.files[0].digest,
-          digest: analysisPacket.context.files[0].digest,
+          artifactId: sourceEvidenceId,
+          digest: sourceEvidenceId,
           sourceSequence: 1,
           schemaVersion: 1
+        },
+        {
+          id: diffEvidenceId,
+          kind: "diff",
+          summary: "The changed line was inspected in the committed diff.",
+          artifactId: diffEvidenceId,
+          digest: diffEvidenceId,
+          sourceSequence: 1,
+          schemaVersion: 1,
+          location: candidate.location
         }
       ],
       unitResults: analysisPacket.units.map((unit) => ({
         unitId: unit.unitId,
-        candidateIds: [],
-        evidenceIds: unit.disposition === "inspect" ? [analysisPacket.context.files[0].digest] : [],
-        disposition: unit.disposition === "inspect" ? "no_finding" : "not_applicable",
-        reason: "Bounded evidence contained no falsifiable defect."
+        candidateIds: unit.disposition === "inspect" ? [candidate.id] : [],
+        evidenceIds: unit.disposition === "inspect" ? [sourceEvidenceId, diffEvidenceId] : [],
+        disposition: unit.disposition === "inspect" ? "candidates_proposed" : "not_applicable",
+        reason: "Bounded evidence produced one falsifiable candidate."
       })),
       dimensionResults: analysisPacket.dimensionPlanItems.map((item) => ({
         planItemId: item.planItemId,
         status: item.applicability === "required" ? "checked" : "not_applicable",
-        evidenceIds:
-          item.applicability === "required" ? [analysisPacket.context.files[0].digest] : [],
-        candidateIds: [],
+        evidenceIds: item.applicability === "required" ? [sourceEvidenceId, diffEvidenceId] : [],
+        candidateIds:
+          item.applicability === "required" && item.dimensionId === "correctness_resilience"
+            ? [candidate.id]
+            : [],
         reason: "The planned dimension received a terminal disposition."
       })),
-      candidates: []
+      candidates: [candidate]
     }
 
+    await writeFile(
+      path.join(root, "analysis-response.json"),
+      JSON.stringify({ ...analysisResponse, unitResults: [] })
+    )
+    await expect(
+      run(["submit-analysis", runId, "--artifact", "analysis-response.json"])
+    ).rejects.toMatchObject({ stderr: expect.stringContaining("next action=retry_same_step") })
     await writeFile(path.join(root, "analysis-response.json"), JSON.stringify(analysisResponse))
     await run(["submit-analysis", runId, "--artifact", "analysis-response.json"])
     const verificationPacket = JSON.parse(
@@ -197,8 +254,23 @@ describe("ev-ultra-review CLI", () => {
         invocationId: "verification-1",
         capturedAt: "2026-08-23T12:02:00.000Z"
       },
-      candidateDispositions: [],
-      jiraCriterionDispositions: []
+      candidateDispositions: [
+        {
+          candidateId: candidate.id,
+          state: "verified",
+          validationIds: [sourceEvidenceId, diffEvidenceId],
+          attemptedDisproof: "Inspected the changed file and diff for a preventing guard.",
+          confidence: "medium",
+          remediationDirection: "Preserve the caller contract or update the caller atomically.",
+          reason: "The supplied evidence supports the candidate."
+        }
+      ],
+      jiraCriterionDispositions: verificationPacket.jiraCriteria.map((criterion) => ({
+        criterionId: criterion.criterionId,
+        status: "verified",
+        evidenceIds: [sourceEvidenceId],
+        reason: "The committed source evidence satisfies the criterion."
+      }))
     }
     const verificationFile = path.join(root, "verification-response.json")
 
@@ -213,5 +285,137 @@ describe("ev-ultra-review CLI", () => {
     expect(result.stdout).toContain("Bitbucket PR example/service#42")
     expect(result.stdout).toContain("PROJ-123")
     expect(result.stdout).toContain("Run artifacts:")
-  })
+    const challenge = await run([
+      "challenge",
+      runId,
+      candidate.id,
+      "--statement",
+      "The consumer accepts both values by design."
+    ])
+
+    expect(challenge.stdout).toContain("fresh verifier packet")
+    const challengePacket = JSON.parse(
+      await readFile(path.join(runDirectory, "verification-packet.json"), "utf8")
+    )
+
+    expect(challengePacket.reviewRevision).toBe(2)
+    expect(challengePacket.challenge.findingId).toBe(candidate.id)
+    await writeFile(
+      verificationFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "verification_response",
+        runId,
+        reviewRevision: 2,
+        packetDigest: challengePacket.packetDigest,
+        provenance: {
+          harness: "copilot",
+          agentRole: "ev-finding-verifier",
+          invocationId: "verification-2",
+          capturedAt: "2026-08-23T12:03:00.000Z"
+        },
+        candidateDispositions: [
+          {
+            candidateId: candidate.id,
+            state: "dismissed",
+            validationIds: [sourceEvidenceId],
+            attemptedDisproof: "Reconsidered the caller contract using the human counterexample.",
+            confidence: "high",
+            remediationDirection: "No change is required.",
+            reason: "Fresh counterevidence disproved the affected-path claim."
+          }
+        ],
+        jiraCriterionDispositions: challengePacket.jiraCriteria.map((criterion) => ({
+          criterionId: criterion.criterionId,
+          status: "verified",
+          evidenceIds: [sourceEvidenceId],
+          reason: "The unchanged criterion remains supported by committed evidence."
+        }))
+      })
+    )
+    const revised = await run([
+      "submit-verification",
+      runId,
+      "--artifact",
+      "verification-response.json"
+    ])
+
+    expect(revised.stdout).toContain("No verified findings")
+    await writeFile(
+      path.join(root, "jira-refreshed.raw.json"),
+      JSON.stringify({
+        id: "10001",
+        key: "PROJ-123",
+        fields: {
+          description: {
+            type: "doc",
+            content: [
+              {
+                type: "heading",
+                content: [{ type: "text", text: "Acceptance Criteria" }]
+              },
+              {
+                type: "bulletList",
+                content: [
+                  {
+                    type: "listItem",
+                    content: [
+                      {
+                        type: "paragraph",
+                        content: [{ type: "text", text: "Value is two and documented" }]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        documentFormat: "adf",
+        completeness: "complete"
+      })
+    )
+    await run([
+      "prepare-host-artifact",
+      "--capability",
+      "tracker.jira.issue.read",
+      "--input",
+      "jira-refreshed.raw.json",
+      "--output",
+      "jira-refreshed.artifact.json",
+      "--harness",
+      "copilot",
+      "--capability-name",
+      "existing-host-skill",
+      "--invocation-id",
+      "invocation-refresh",
+      "--captured-at",
+      "2026-08-23T12:04:00.000Z"
+    ])
+    const refreshed = await run([
+      "refresh-jira",
+      runId,
+      "--jira-artifact",
+      "jira-refreshed.artifact.json"
+    ])
+    const refreshedPacket = JSON.parse(
+      await readFile(path.join(runDirectory, "analysis-packet.json"), "utf8")
+    )
+
+    expect(refreshed.stdout).toContain("fresh analysis packet")
+    expect(refreshedPacket.reviewRevision).toBe(3)
+    expect(refreshedPacket.jiraCriteria[0].normalizedText).toBe("Value is two and documented")
+    const eventTypes = (await readFile(path.join(runDirectory, "events.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).type)
+
+    expect(eventTypes).toContain("artifact_rejected")
+    expect(eventTypes).toContain("feedback_issued")
+    expect(eventTypes).toContain("challenge_received")
+    expect(eventTypes).toContain("downstream_invalidated")
+    expect(eventTypes).toContain("challenge_dispositioned")
+    expect(eventTypes).toContain("downstream_revalidated")
+    expect(eventTypes).toContain("jira_refreshed")
+  }, 15_000)
 })

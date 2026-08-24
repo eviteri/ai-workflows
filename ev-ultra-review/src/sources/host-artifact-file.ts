@@ -1,4 +1,5 @@
-import { open, writeFile } from "node:fs/promises"
+import { constants } from "node:fs"
+import { lstat, open, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { parseHostArtifact, type HostArtifact } from "../domain/host-artifact.js"
 
@@ -6,7 +7,17 @@ const MAX_HOST_ARTIFACT_BYTES = 25_000_000
 
 export const readBoundedTextFile = async (file: string, cwd = process.cwd()): Promise<string> => {
   const resolved = path.resolve(cwd, file)
-  const handle = await open(resolved, "r")
+  const before = await lstat(resolved)
+
+  if (!before.isFile() || before.isSymbolicLink()) {
+    throw new Error(`Host artifact is not a regular non-symlink file: ${file}`)
+  }
+
+  if (typeof process.getuid === "function" && before.uid !== process.getuid()) {
+    throw new Error(`Host artifact is not owned by the current user: ${file}`)
+  }
+
+  const handle = await open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW)
 
   try {
     const metadata = await handle.stat()
@@ -19,7 +30,22 @@ export const readBoundedTextFile = async (file: string, cwd = process.cwd()): Pr
       throw new Error(`Host artifact exceeds ${MAX_HOST_ARTIFACT_BYTES} bytes: ${file}`)
     }
 
-    return await handle.readFile("utf8")
+    const value = await handle.readFile("utf8")
+    const after = await lstat(resolved)
+
+    if (
+      after.isSymbolicLink() ||
+      metadata.dev !== before.dev ||
+      metadata.ino !== before.ino ||
+      after.dev !== before.dev ||
+      after.ino !== before.ino ||
+      after.size !== before.size ||
+      after.mtimeMs !== before.mtimeMs
+    ) {
+      throw new Error(`Host artifact changed during read: ${file}`)
+    }
+
+    return value
   } finally {
     await handle.close()
   }
