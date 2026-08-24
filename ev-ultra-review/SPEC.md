@@ -152,6 +152,9 @@ This protocol detects ordinary concurrent edits; it is not an atomic filesystem 
 node bin/ev-ultra-review.mjs review --working-tree
 node bin/ev-ultra-review.mjs review --range origin/main...HEAD
 node bin/ev-ultra-review.mjs review --bitbucket-pr workspace/repo#123
+node bin/ev-ultra-review.mjs review --bitbucket-pr workspace/repo#123 --prepare
+node bin/ev-ultra-review.mjs submit-analysis <run-id> --artifact <analysis-response.json>
+node bin/ev-ultra-review.mjs submit-verification <run-id> --artifact <verification-response.json>
 node bin/ev-ultra-review.mjs review --range origin/main...HEAD --jira PROJ-456
 node bin/ev-ultra-review.mjs review --bitbucket-pr workspace/repo#123 --publish-mode automated --automation-policy /trusted/ev-review-policy.json
 node bin/ev-ultra-review.mjs resume <run-id>
@@ -162,6 +165,8 @@ node bin/ev-ultra-review.mjs publish <run-id>
 ```
 
 Remote read-only handoff uses explicit files rather than credentials or a host SDK. The harness first saves the strict credential-free payload returned by an already-installed capability. `prepare-host-artifact` normalizes that payload, binds provenance and canonical digests, and creates a new owner-readable file without overwriting an existing path. `review --bitbucket-pr` accepts exactly one `--bitbucket-artifact` and a repeatable `--jira-artifact`; every title-derived key must have exactly one Jira artifact from the same harness. The core also requires locally available base/head commits and exact changed-path parity with the complete Bitbucket diffstat before analyzing immutable local bytes.
+
+`--prepare` selects the harness-worker continuation path. The core commits deterministic acquisition, coverage, context, and an `analysis_packet`, then stops. `submit-analysis` accepts one unsigned strict response, computes its digest, requires exact unit/dimension completeness and packet/run/revision/harness bindings, commits stage 4, and emits a `verification_packet`. `submit-verification` requires an independent verifier role plus exact candidate and Jira-criterion dispositions before stages 5–8 can complete. Worker files cannot write the ledger or authorize publication.
 
 ### 7.3 Default behavior
 
@@ -229,6 +234,7 @@ ev-ultra-review/
 │   │   ├── artifacts.ts
 │   │   ├── finding.ts
 │   │   ├── host-artifact.ts
+│   │   ├── worker-artifact.ts
 │   │   ├── review-run.ts
 │   │   └── workflow.ts
 │   ├── sources/

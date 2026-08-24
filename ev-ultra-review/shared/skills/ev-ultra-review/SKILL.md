@@ -43,4 +43,6 @@ node bin/ev-ultra-review.mjs review --bitbucket-pr <workspace/repository#id> --b
 
 Repeat `--jira-artifact` for multiple title-derived keys. EV requires the local repository to contain the exact base and head commits and rejects a mismatch between local changed paths and the complete Bitbucket diffstat. Do not calculate digests manually, edit prepared artifacts, accept partial pagination, or mix artifacts from different harnesses.
 
+For real harness analysis, add `--prepare`, then follow the [worker handoff contract](references/worker-handoff.md). The coordinator invokes the hidden analyzer and verifier in separate contexts and submits their unsigned JSON responses. Never replace this with an informal review summary.
+
 Do not bypass a blocked CLI operation by manually creating run files or composing a review that claims EV completed.

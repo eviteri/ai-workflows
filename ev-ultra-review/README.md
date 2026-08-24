@@ -83,6 +83,21 @@ node bin/ev-ultra-review.mjs review \
 
 `--jira-artifact` is repeatable. Missing, duplicate, unexpected, incomplete, credential-bearing, digest-modified, coordinate-mismatched, cross-harness, or non-open PR artifacts are rejected before analysis. Prepared output files are created with owner-only permissions and are never overwritten implicitly.
 
+To use the installed harness analyzer and verifier instead of the built-in deterministic rule runner, prepare the review and continue it through strict response files:
+
+```bash
+node bin/ev-ultra-review.mjs review \
+  --bitbucket-pr workspace/repository#123 \
+  --bitbucket-artifact /tmp/bitbucket-artifact.json \
+  --jira-artifact /tmp/PROJ-123-artifact.json \
+  --prepare
+
+node bin/ev-ultra-review.mjs submit-analysis <run-id> --artifact /tmp/analysis-response.json
+node bin/ev-ultra-review.mjs submit-verification <run-id> --artifact /tmp/verification-response.json
+```
+
+The first command commits acquisition, profiling, exhaustive coverage, and selected immutable context before writing `analysis-packet.json`. After a complete analyzer response, EV writes `verification-packet.json` for an independent verifier. Worker responses are unsigned JSON; EV computes their digests, enforces run/revision/packet/harness bindings, rejects missing or duplicated unit/dimension/candidate/Jira dispositions, and alone advances the ledger. See the installed `ev-ultra-review` skill's worker-handoff reference for the response contract.
+
 ## Run artifacts
 
 Each run is stored at `.ev-ultra-review/runs/<run-id>/`:

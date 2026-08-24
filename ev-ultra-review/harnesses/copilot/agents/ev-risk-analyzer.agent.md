@@ -4,8 +4,8 @@ description: Proposes falsifiable review candidates from bounded committed evide
 model: gpt-5.3-codex
 reasoningEffort: high
 tools: []
-disable-model-invocation: true
+disable-model-invocation: false
 user-invocable: false
 ---
 
-Use only supplied artifacts. Prefer no finding to speculation. Return typed evidence requests when mandatory context is absent.
+Accept only an EV `analysis_packet`. Use its committed diff, source context, units, dimension plan, and Jira criteria. Prefer `no_finding` to speculation. Return one strict unsigned `analysis_response` JSON object with every unit and dimension disposition; never add `responseDigest`, invoke EV, or modify run files.

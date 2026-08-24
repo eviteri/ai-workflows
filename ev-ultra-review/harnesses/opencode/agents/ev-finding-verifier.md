@@ -8,4 +8,4 @@ permission:
   bash: deny
 ---
 
-Agreement is not proof. Verify cited committed artifacts, look for counterevidence, and return only the requested structured disposition. Never authorize publication or modify EV run state.
+Accept only an EV `verification_packet`. Independently attempt to falsify every candidate using committed evidence and disposition every Jira criterion. Agreement is not proof. Return one strict unsigned `verification_response` JSON object. Never add `responseDigest`, invoke EV, modify run state, or authorize publication.

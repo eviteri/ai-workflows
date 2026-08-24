@@ -122,14 +122,92 @@ describe("ev-ultra-review CLI", () => {
       "jira.artifact.json",
       ...common
     ])
-    const result = await run([
+    const prepared = await run([
       "review",
       "--bitbucket-pr",
       "example/service#42",
       "--bitbucket-artifact",
       "bitbucket.artifact.json",
       "--jira-artifact",
-      "jira.artifact.json"
+      "jira.artifact.json",
+      "--prepare"
+    ])
+    const runId = prepared.stdout.match(/Run ID: (.+)/)?.[1]
+
+    expect(runId).toBeTruthy()
+    const runDirectory = path.join(root, ".ev-ultra-review", "runs", runId)
+    const analysisPacket = JSON.parse(
+      await readFile(path.join(runDirectory, "analysis-packet.json"), "utf8")
+    )
+    const analysisResponse = {
+      schemaVersion: 1,
+      kind: "analysis_response",
+      runId,
+      reviewRevision: 1,
+      packetDigest: analysisPacket.packetDigest,
+      provenance: {
+        harness: "copilot",
+        agentRole: "ev-risk-analyzer",
+        invocationId: "analysis-1",
+        capturedAt: "2026-08-23T12:01:00.000Z"
+      },
+      evidence: [
+        {
+          id: analysisPacket.context.files[0].digest,
+          kind: "source_context",
+          summary: `Accepted immutable content for ${analysisPacket.context.files[0].path}`,
+          artifactId: analysisPacket.context.files[0].digest,
+          digest: analysisPacket.context.files[0].digest,
+          sourceSequence: 1,
+          schemaVersion: 1
+        }
+      ],
+      unitResults: analysisPacket.units.map((unit) => ({
+        unitId: unit.unitId,
+        candidateIds: [],
+        evidenceIds: unit.disposition === "inspect" ? [analysisPacket.context.files[0].digest] : [],
+        disposition: unit.disposition === "inspect" ? "no_finding" : "not_applicable",
+        reason: "Bounded evidence contained no falsifiable defect."
+      })),
+      dimensionResults: analysisPacket.dimensionPlanItems.map((item) => ({
+        planItemId: item.planItemId,
+        status: item.applicability === "required" ? "checked" : "not_applicable",
+        evidenceIds:
+          item.applicability === "required" ? [analysisPacket.context.files[0].digest] : [],
+        candidateIds: [],
+        reason: "The planned dimension received a terminal disposition."
+      })),
+      candidates: []
+    }
+
+    await writeFile(path.join(root, "analysis-response.json"), JSON.stringify(analysisResponse))
+    await run(["submit-analysis", runId, "--artifact", "analysis-response.json"])
+    const verificationPacket = JSON.parse(
+      await readFile(path.join(runDirectory, "verification-packet.json"), "utf8")
+    )
+    const verificationResponse = {
+      schemaVersion: 1,
+      kind: "verification_response",
+      runId,
+      reviewRevision: 1,
+      packetDigest: verificationPacket.packetDigest,
+      provenance: {
+        harness: "copilot",
+        agentRole: "ev-finding-verifier",
+        invocationId: "verification-1",
+        capturedAt: "2026-08-23T12:02:00.000Z"
+      },
+      candidateDispositions: [],
+      jiraCriterionDispositions: []
+    }
+    const verificationFile = path.join(root, "verification-response.json")
+
+    await writeFile(verificationFile, JSON.stringify(verificationResponse))
+    const result = await run([
+      "submit-verification",
+      runId,
+      "--artifact",
+      "verification-response.json"
     ])
 
     expect(result.stdout).toContain("Bitbucket PR example/service#42")

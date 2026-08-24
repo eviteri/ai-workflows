@@ -80,6 +80,9 @@ Usage:
   ev-ultra-review review --range <base...head> [--jira KEY]
   ev-ultra-review review --branch <branch> --target <ref>
   ev-ultra-review review --bitbucket-pr <workspace/repo#id> --bitbucket-artifact <file> [--jira-artifact <file> ...]
+  ev-ultra-review review --bitbucket-pr <workspace/repo#id> --bitbucket-artifact <file> [--jira-artifact <file> ...] --prepare
+  ev-ultra-review submit-analysis <run-id> --artifact <file>
+  ev-ultra-review submit-verification <run-id> --artifact <file>
   ev-ultra-review inspect <run-id> [--json]
   ev-ultra-review audit <run-id>
   ev-ultra-review resume <run-id>
@@ -165,6 +168,21 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
       const hostArtifacts = await Promise.all(
         [...bitbucketFiles, ...jiraFiles].map((file) => readBoundedTextFile(file, cwd))
       )
+
+      if (parsed.flags.has("prepare")) {
+        const prepared = await service.reviewPullRequest({
+          coordinates,
+          hostArtifacts,
+          workerMode: "harness"
+        })
+
+        process.stdout.write(
+          `Analysis packet prepared: ${prepared.analysisPacketPath}\nRun ID: ${prepared.runId}\nPacket digest: ${prepared.packetDigest}\n`
+        )
+
+        return
+      }
+
       const result = await service.reviewPullRequest({ coordinates, hostArtifacts })
 
       process.stdout.write(
@@ -206,12 +224,57 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
   const runId = parsed.positional[0]
 
   if (
-    ["inspect", "audit", "resume", "challenge", "refresh-jira", "publish"].includes(
-      parsed.command
-    ) &&
+    [
+      "inspect",
+      "audit",
+      "resume",
+      "challenge",
+      "refresh-jira",
+      "publish",
+      "submit-analysis",
+      "submit-verification"
+    ].includes(parsed.command) &&
     !runId
   ) {
     throw new Error(`${parsed.command} requires a run ID`)
+  }
+
+  if (parsed.command === "submit-analysis") {
+    const artifact = stringFlag(parsed, "artifact")
+
+    if (!artifact) {
+      throw new Error("submit-analysis requires --artifact")
+    }
+
+    const prepared = await service.submitAnalysis(
+      runId as string,
+      await readBoundedJsonFile(artifact, cwd)
+    )
+
+    process.stdout.write(
+      `Verification packet prepared: ${prepared.verificationPacketPath}\nRun ID: ${prepared.runId}\nPacket digest: ${prepared.packetDigest}\n`
+    )
+
+    return
+  }
+
+  if (parsed.command === "submit-verification") {
+    const artifact = stringFlag(parsed, "artifact")
+
+    if (!artifact) {
+      throw new Error("submit-verification requires --artifact")
+    }
+
+    const result = await service.submitVerification(
+      runId as string,
+      await readBoundedJsonFile(artifact, cwd)
+    )
+
+    process.stdout.write(
+      `${renderMarkdown(result)}\nRun artifacts: ${path.join(cwd, ".ev-ultra-review", "runs", result.runId)}\n`
+    )
+
+    return
   }
 
   if (parsed.command === "inspect") {
@@ -242,6 +305,28 @@ export const main = async (argv: string[], cwd = process.cwd()): Promise<void> =
 
     if (state.finalized) {
       process.stdout.write(`Run ${runId} is already finalized.\n`)
+
+      return
+    }
+
+    if (
+      state.stages.coverage_and_context.outcome === "succeeded" &&
+      state.stages.analyze.outcome === "pending"
+    ) {
+      process.stdout.write(
+        `Run ${runId} awaits analyzer output: ${path.join(store.runDir(runId as string), "analysis-packet.json")}\n`
+      )
+
+      return
+    }
+
+    if (
+      state.stages.analyze.outcome === "succeeded" &&
+      state.stages.verify_and_check.outcome === "pending"
+    ) {
+      process.stdout.write(
+        `Run ${runId} awaits verifier output: ${path.join(store.runDir(runId as string), "verification-packet.json")}\n`
+      )
 
       return
     }
