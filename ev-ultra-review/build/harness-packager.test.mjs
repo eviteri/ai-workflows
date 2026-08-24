@@ -28,6 +28,30 @@ describe("harness package staging", () => {
       ).resolves.toContain("name: ev-reviewer")
       expect(await readdir(copilotPackage)).toEqual(["agents", "skills"])
       expect(await readdir(openCodePackage)).toEqual(["agents", "commands", "skills"])
+      await expect(
+        readFile(path.join(path.dirname(copilotPackage), "install.mjs"), "utf8")
+      ).resolves.toBe(
+        'import { main } from "../../copilotInstaller.js"\n\nawait main(process.argv.slice(2))\n'
+      )
+      await expect(
+        readFile(path.join(path.dirname(copilotPackage), "uninstall.mjs"), "utf8")
+      ).resolves.toContain('await main(["--uninstall",')
+      await expect(
+        readFile(path.join(path.dirname(openCodePackage), "install.mjs"), "utf8")
+      ).resolves.toContain('from "../../opencodeInstaller.js"')
+      await expect(
+        readFile(path.join(path.dirname(openCodePackage), "uninstall.mjs"), "utf8")
+      ).resolves.toContain('await main(["--uninstall",')
+      expect(await readdir(path.dirname(copilotPackage))).toEqual([
+        "home",
+        "install.mjs",
+        "uninstall.mjs"
+      ])
+      expect(await readdir(path.dirname(openCodePackage))).toEqual([
+        "home",
+        "install.mjs",
+        "uninstall.mjs"
+      ])
     } finally {
       await rm(outputRoot, { recursive: true, force: true })
     }

@@ -78,8 +78,8 @@ Each run is stored at `.ev-ultra-review/runs/<run-id>/`:
 Build first. Then copy the EV personal agents and canonical skills into one or both existing harness configurations:
 
 ```bash
-node harnesses/copilot/install.mjs
-node harnesses/opencode/install.mjs
+node dist/harnesses/copilot/install.mjs
+node dist/harnesses/opencode/install.mjs
 ```
 
 The default destinations are:
@@ -93,11 +93,13 @@ The default destinations are:
 Use `--target <directory>` to test or install into a non-default harness home. Remove only unchanged EV-owned files with:
 
 ```bash
-node harnesses/copilot/uninstall.mjs
-node harnesses/opencode/uninstall.mjs
+node dist/harnesses/copilot/uninstall.mjs
+node dist/harnesses/opencode/uninstall.mjs
 ```
 
 Both installers keep a path/digest ownership manifest under the harness home, preserve unrelated files, refuse to overwrite modified or unowned files, and preserve user-modified files during uninstall. They do not install or replace Copilot/OpenCode and do not invoke a plugin manager.
+
+The source-level shims under `harnesses/` remain available to project contributors. Within the self-contained built distribution, each `dist/harnesses/<harness>/` directory contains `install.mjs`, `uninstall.mjs`, and `home/`, and every generated file is digest-bound in `dist/manifest.json`.
 
 After restarting the harness, select `ev-reviewer` (`/agent` in Copilot CLI, or the OpenCode agent selector) or invoke the `ev-review` command in OpenCode. The agent loads the `ev-ultra-review` skill, reuses your already-installed Jira/Bitbucket capabilities when necessary, and invokes the package CLI. The TypeScript core—not the agent prompt—enforces ordered stages, retry limits, the integrity-checked event ledger, finalization, and publication authorization.
 

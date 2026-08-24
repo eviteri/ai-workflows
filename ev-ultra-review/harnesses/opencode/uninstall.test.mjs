@@ -9,18 +9,17 @@ import { installOpenCode } from "../../src/installers/opencode-installer.js"
 const exec = promisify(execFile)
 
 describe("OpenCode uninstall shim", () => {
-  it("removes unchanged EV-owned global assets", async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "ev-opencode-shim-"))
+  it.each(["harnesses/opencode/uninstall.mjs", "dist/harnesses/opencode/uninstall.mjs"])(
+    "removes unchanged EV-owned global assets through %s",
+    async (shim) => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "ev-opencode-shim-"))
 
-    await installOpenCode(root)
-    await exec(process.execPath, [
-      path.resolve("harnesses/opencode/uninstall.mjs"),
-      "--target",
-      root
-    ])
+      await installOpenCode(root)
+      await exec(process.execPath, [path.resolve(shim), "--target", root])
 
-    await expect(access(path.join(root, "agents", "ev-reviewer.md"))).rejects.toMatchObject({
-      code: "ENOENT"
-    })
-  })
+      await expect(access(path.join(root, "agents", "ev-reviewer.md"))).rejects.toMatchObject({
+        code: "ENOENT"
+      })
+    }
+  )
 })

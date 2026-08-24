@@ -15,9 +15,12 @@ Agent roles are semantically aligned but their Markdown files are intentionally 
 Both generated packages have the same conceptual top-level layout:
 
 ```text
-dist/harnesses/<harness>/home/
-├── agents/
-└── skills/
+dist/harnesses/<harness>/
+├── install.mjs
+├── uninstall.mjs
+└── home/
+    ├── agents/
+    └── skills/
 ```
 
 OpenCode also receives `commands/ev-review.md`, a native convenience entry point. Structural differences required by a host are packaging details, not divergent workflow implementations.
@@ -32,13 +35,13 @@ Installers use a path/digest ownership manifest. Reinstall is idempotent; unrela
 Use the explicit lifecycle shims after building:
 
 ```bash
-node harnesses/copilot/install.mjs
-node harnesses/copilot/uninstall.mjs
-node harnesses/opencode/install.mjs
-node harnesses/opencode/uninstall.mjs
+node dist/harnesses/copilot/install.mjs
+node dist/harnesses/copilot/uninstall.mjs
+node dist/harnesses/opencode/install.mjs
+node dist/harnesses/opencode/uninstall.mjs
 ```
 
-The uninstall shims delegate to the same compiled ownership implementation as install; deletion rules are not duplicated.
+The generated shims delegate to the same compiled ownership implementations as the contributor-facing shims under `harnesses/`; deletion rules are not duplicated.
 
 The `ev-reviewer` agent may use Jira and Bitbucket capabilities already exposed by its host. It invokes the deterministic EV CLI for workflow transitions and ledger writes. Prompts and skills improve discovery and behavior, but they are not trusted as proof that a step ran.
 
